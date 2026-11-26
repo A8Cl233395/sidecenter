@@ -1,0 +1,91 @@
+import type React from 'react';
+
+export type SlotZone = 'center' | 'bottom' | 'right';
+
+export interface WidgetProps<TState = unknown> {
+  state: TState | undefined;
+  pcConnected: boolean;
+  hubConnected: boolean;
+  invoke: (action: string, payload?: unknown) => Promise<unknown>;
+  navigate: (target: string) => void;
+}
+
+export interface SlotRegistration<TState = unknown> {
+  /** Unique slot key, e.g. "media-smtc:bottom" */
+  slotId: string;
+  /** Target layout zone */
+  zone: SlotZone;
+  /** Short uppercase label shown in nav/editor */
+  label: string;
+  /** Short 1-3 char badge/symbol for the left rail or compact header */
+  shortCode: string;
+  /** Whether enabled by default before user customization */
+  defaultEnabled?: boolean;
+  /** Widget component rendered inside the zone */
+  Component: React.FC<WidgetProps<TState>>;
+}
+
+export interface WebPlugin<TState = unknown> {
+  id: string;
+  name: string;
+  slots: SlotRegistration<TState>[];
+}
+
+export interface ResolvedSlot {
+  slotId: string;
+  pluginId: string;
+  pluginName: string;
+  zone: SlotZone;
+  label: string;
+  shortCode: string;
+  defaultEnabled: boolean;
+  Component: React.FC<WidgetProps<any>>;
+}
+
+export interface NotifyAction {
+  label?: string;
+  plugin?: string;
+  action?: string;
+  payload?: unknown;
+  /** Target center slotId (e.g. "media-smtc:center") or pluginId to switch to */
+  navigateSlot?: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  plugin?: string;
+  source?: string;
+  title: string;
+  body?: string;
+  level?: 'info' | 'ok' | 'warn' | 'danger' | string;
+  durationMs?: number;
+  click?: NotifyAction;
+  actions?: NotifyAction[];
+  ts?: number;
+}
+
+export type KeepAwakeMode = 'off' | 'wakelock' | 'video';
+export type CenterLayoutMode = 'auto' | 'single' | 'grid';
+
+export interface LayoutConfig {
+  /** Ordered list of enabled center slotIds */
+  center: string[];
+  /** Ordered list of enabled right-rail slotIds */
+  right: string[];
+  /** Active bottom-bar slotId, or "" to hide bottom bar */
+  bottom: string;
+  /** Currently active center tab slotId */
+  activeCenter: string;
+  /** Pure black (#000000) OLED display mode */
+  oled: boolean;
+  /** OLED burn-in protection: periodic pixel shift + gentle brightness reduction */
+  burnInGuard: boolean;
+  /** Minimum viewport inset (px) for rounded full-screen phone displays (0 = CSS env safe-area only) */
+  safeInset: 0 | 12 | 20;
+  /** Screen keep-awake strategy for desk-side phone/tablet displays */
+  keepAwake: KeepAwakeMode;
+  /** Center stage layout: auto (grid on wide screens, single on phones), single, or grid */
+  centerMode: CenterLayoutMode;
+  /** Tracks previously seen slotIds so newly added plugins auto-appear once */
+  knownSlots?: string[];
+}

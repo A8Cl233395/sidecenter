@@ -1,0 +1,15 @@
+{
+  "name": "opencode-sidecenter-bridge",
+  "version": "1.0.0",
+  "description": "Reports active OpenCode TUI session & PID presence to SideCenter PC Agent for window focusing.",
+  "type": "module",
+  "exports": {
+    "./tui": "./tui.ts"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "tui",
+    "sidecenter"
+  ]
+}

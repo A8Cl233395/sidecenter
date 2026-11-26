@@ -1,0 +1,4 @@
+id = "instant-replay"
+name = "Instant Replay"
+enabled = true
+order = 20

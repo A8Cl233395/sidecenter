@@ -1,0 +1,4 @@
+id = "clock"
+name = "Desk Clock"
+enabled = true
+order = 5

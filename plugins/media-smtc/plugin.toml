@@ -1,0 +1,4 @@
+id = "media-smtc"
+name = "Media & Lyrics (SMTC)"
+enabled = true
+order = 10

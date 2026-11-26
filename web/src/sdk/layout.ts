@@ -1,0 +1,113 @@
+import type { LayoutConfig, ResolvedSlot, WebPlugin } from './types';
+
+const STORAGE_KEY = 'sidecenter_layout_v1';
+
+export function resolveAllSlots(plugins: WebPlugin<any>[]): ResolvedSlot[] {
+  const out: ResolvedSlot[] = [];
+  for (const p of plugins) {
+    for (const s of p.slots) {
+      out.push({
+        slotId: s.slotId,
+        pluginId: p.id,
+        pluginName: p.name,
+        zone: s.zone,
+        label: s.label,
+        shortCode: s.shortCode,
+        defaultEnabled: s.defaultEnabled !== false,
+        Component: s.Component,
+      });
+    }
+  }
+  return out;
+}
+
+export function buildDefaultLayout(slots: ResolvedSlot[]): LayoutConfig {
+  const center = slots.filter((s) => s.zone === 'center' && s.defaultEnabled).map((s) => s.slotId);
+  const right = slots.filter((s) => s.zone === 'right' && s.defaultEnabled).map((s) => s.slotId);
+  const bottomSlot = slots.find((s) => s.zone === 'bottom' && s.defaultEnabled);
+  return {
+    center,
+    right,
+    bottom: bottomSlot ? bottomSlot.slotId : '',
+    activeCenter: center[0] || '',
+    oled: false,
+    burnInGuard: false,
+    safeInset: 0,
+    keepAwake: 'off',
+    centerMode: 'auto',
+    knownSlots: slots.map((s) => s.slotId),
+  };
+}
+
+export function loadLayout(slots: ResolvedSlot[]): LayoutConfig {
+  const fallback = buildDefaultLayout(slots);
+  const validCenter = new Set(slots.filter((s) => s.zone === 'center').map((s) => s.slotId));
+  const validRight = new Set(slots.filter((s) => s.zone === 'right').map((s) => s.slotId));
+  const validBottom = new Set(slots.filter((s) => s.zone === 'bottom').map((s) => s.slotId));
+
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<LayoutConfig>;
+
+    const prevKnown = new Set(Array.isArray(parsed.knownSlots) ? parsed.knownSlots : []);
+
+    let center = Array.isArray(parsed.center)
+      ? parsed.center.filter((id) => validCenter.has(id))
+      : fallback.center;
+    let right = Array.isArray(parsed.right)
+      ? parsed.right.filter((id) => validRight.has(id))
+      : fallback.right;
+
+    // Auto-enable newly installed defaultEnabled slots that weren't known before.
+    for (const s of slots) {
+      if (!s.defaultEnabled || prevKnown.has(s.slotId)) continue;
+      if (s.zone === 'center' && !center.includes(s.slotId)) {
+        center = [...center, s.slotId];
+      } else if (s.zone === 'right' && !right.includes(s.slotId)) {
+        right = [...right, s.slotId];
+      }
+    }
+
+    const bottom =
+      typeof parsed.bottom === 'string' && (parsed.bottom === '' || validBottom.has(parsed.bottom))
+        ? parsed.bottom
+        : fallback.bottom;
+    const activeCenter =
+      typeof parsed.activeCenter === 'string' && center.includes(parsed.activeCenter)
+        ? parsed.activeCenter
+        : center[0] || '';
+    const oled = typeof parsed.oled === 'boolean' ? parsed.oled : fallback.oled;
+    const burnInGuard =
+      typeof parsed.burnInGuard === 'boolean' ? parsed.burnInGuard : fallback.burnInGuard;
+    const safeInset: 0 | 12 | 20 =
+      parsed.safeInset === 12 || parsed.safeInset === 20 ? parsed.safeInset : 0;
+    const keepAwake =
+      parsed.keepAwake === 'wakelock' || parsed.keepAwake === 'video' ? parsed.keepAwake : 'off';
+    const centerMode =
+      parsed.centerMode === 'single' || parsed.centerMode === 'grid' ? parsed.centerMode : 'auto';
+
+    return {
+      center,
+      right,
+      bottom,
+      activeCenter,
+      oled,
+      burnInGuard,
+      safeInset,
+      keepAwake,
+      centerMode,
+      knownSlots: slots.map((s) => s.slotId),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveLayout(cfg: LayoutConfig): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore storage quota errors
+  }
+}

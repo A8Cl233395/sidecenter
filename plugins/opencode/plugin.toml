@@ -1,0 +1,4 @@
+id = "opencode"
+name = "OpenCode"
+enabled = true
+order = 15

@@ -1,0 +1,4 @@
+id = "win-notify"
+name = "Windows Notify"
+enabled = true
+order = 30
