@@ -249,30 +249,50 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
               </span>
             </div>
           </div>
-          <div
-            className={`sc-drawer-row is-clickable ${layout.safeInset > 0 ? 'is-on' : ''}`}
-            onClick={() => {
-              const next: 0 | 12 | 20 =
-                layout.safeInset === 0 ? 12 : layout.safeInset === 12 ? 20 : 0;
-              onChange({ ...layout, safeInset: next });
-            }}
-          >
+          <div className={`sc-drawer-row ${layout.safeInset > 0 ? 'is-on' : ''}`}>
             <div className="sc-drawer-row-meta">
               <span className="sc-drawer-row-label">FULLSCREEN SAFE INSET</span>
               <span className="sc-drawer-row-sub">
-                Prevent rounded-corner / notch clipping
+                {layout.safeInset === 0
+                  ? '0px (CSS env safe-area only)'
+                  : `${layout.safeInset}px edge inset (0-120)`}
               </span>
             </div>
             <div className="sc-drawer-seg" onClick={(e) => e.stopPropagation()}>
-              {([0, 12, 20] as const).map((px) => (
-                <button
-                  key={px}
-                  className={layout.safeInset === px ? 'is-on' : ''}
-                  onClick={() => onChange({ ...layout, safeInset: px })}
-                >
-                  {px === 0 ? 'AUTO' : `${px}PX`}
-                </button>
-              ))}
+              <button
+                type="button"
+                aria-label="Decrease safe inset"
+                onClick={() =>
+                  onChange({ ...layout, safeInset: Math.max(0, layout.safeInset - 2) })
+                }
+              >
+                -
+              </button>
+              <input
+                className="sc-drawer-num"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={120}
+                value={layout.safeInset}
+                aria-label="Fullscreen safe inset in pixels"
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  onChange({
+                    ...layout,
+                    safeInset: Number.isNaN(v) ? 0 : Math.max(0, Math.min(120, v)),
+                  });
+                }}
+              />
+              <button
+                type="button"
+                aria-label="Increase safe inset"
+                onClick={() =>
+                  onChange({ ...layout, safeInset: Math.min(120, layout.safeInset + 2) })
+                }
+              >
+                +
+              </button>
             </div>
           </div>
           <div

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SideCenter</string>
+    <string name="settings_title">SideCenter Setup</string>
+    <string name="accessibility_service_label">SideCenter 自动熄屏</string>
+    <string name="accessibility_service_desc">仅用于在电脑关机/离线时调用系统锁屏关闭屏幕背光，不读取任何屏幕内容。</string>
+</resources>

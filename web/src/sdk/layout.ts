@@ -80,8 +80,10 @@ export function loadLayout(slots: ResolvedSlot[]): LayoutConfig {
     const oled = typeof parsed.oled === 'boolean' ? parsed.oled : fallback.oled;
     const burnInGuard =
       typeof parsed.burnInGuard === 'boolean' ? parsed.burnInGuard : fallback.burnInGuard;
-    const safeInset: 0 | 12 | 20 =
-      parsed.safeInset === 12 || parsed.safeInset === 20 ? parsed.safeInset : 0;
+    const safeInset =
+      typeof parsed.safeInset === 'number' && Number.isFinite(parsed.safeInset)
+        ? Math.max(0, Math.min(120, Math.round(parsed.safeInset)))
+        : fallback.safeInset;
     const keepAwake =
       parsed.keepAwake === 'wakelock' || parsed.keepAwake === 'video' ? parsed.keepAwake : 'off';
     const centerMode =

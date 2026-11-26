@@ -29,6 +29,8 @@ interface OpenCodeState {
   updatedAt?: number;
 }
 
+const FINISHED_TTL_MS = 60_000;
+
 function formatElapsed(startedAt: number | undefined, nowMs: number): string {
   if (!startedAt || startedAt <= 0) return '--';
   const sec = Math.max(0, Math.floor((nowMs - startedAt) / 1000));
@@ -69,13 +71,14 @@ const OpenCodeCenterView: React.FC<WidgetProps<OpenCodeState>> = ({ state, pcCon
   const tasks = state?.tasks ?? [];
   const running = state?.runningCount ?? 0;
   const waiting = state?.waitingCount ?? 0;
+  const hasFinished = tasks.some((t) => t.status !== 'running' && t.status !== 'waiting');
   const connected = Boolean(pcConnected && state?.connected);
 
   useEffect(() => {
-    if (running === 0 && waiting === 0) return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    if (running === 0 && waiting === 0 && !hasFinished) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
-  }, [running, waiting]);
+  }, [running, waiting, hasFinished]);
 
   // Prune collapsed map for sessions no longer in tasks so it never grows unbounded.
   useEffect(() => {
@@ -135,16 +138,32 @@ const OpenCodeCenterView: React.FC<WidgetProps<OpenCodeState>> = ({ state, pcCon
           </div>
         </div>
       ) : (
-        <div className="sc-oc-list">
+        <div
+          className={[
+            'sc-oc-list',
+            tasks.length <= 2 ? 'is-fill-col' : 'is-two-col',
+            tasks.length >= 3 && tasks.length <= 4 ? 'is-fill-grid' : '',
+            tasks.length === 3 ? 'is-three' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        >
           {tasks.map((task) => {
             const isActive = task.status === 'running' || task.status === 'waiting';
             const isOpening = openingId === task.sessionId;
             const isExpanded = !collapsed[task.sessionId];
             const ops = (task.recentOps ?? []).slice(0, 3);
+            const ttlRemainMs = !isActive && task.updatedAt > 0
+              ? Math.max(0, FINISHED_TTL_MS - Math.max(0, nowMs - task.updatedAt))
+              : 0;
+            const ttlRatio = !isActive && task.updatedAt > 0
+              ? Math.max(0, Math.min(1, ttlRemainMs / FINISHED_TTL_MS))
+              : 0;
+            const ttlSec = Math.ceil(ttlRemainMs / 1000);
             return (
               <div
                 key={task.sessionId}
-                className={`sc-oc-card is-${task.status} ${isOpening ? 'is-opening' : ''}`}
+                className={`sc-oc-card is-${task.status} ${isOpening ? 'is-opening' : ''} ${!isExpanded ? 'is-collapsed' : ''}`}
                 role="button"
                 tabIndex={0}
                 onClick={() => openSession(task)}
@@ -162,7 +181,9 @@ const OpenCodeCenterView: React.FC<WidgetProps<OpenCodeState>> = ({ state, pcCon
                       {statusLabel(task.status)}
                     </span>
                     <span className="sc-oc-time">
-                      {isActive ? formatElapsed(task.startedAt, nowMs) : formatClock(task.updatedAt)}
+                      {isActive
+                        ? formatElapsed(task.startedAt, nowMs)
+                        : `${formatClock(task.updatedAt)} · ${ttlSec}s`}
                     </span>
                     <button
                       type="button"
@@ -200,6 +221,15 @@ const OpenCodeCenterView: React.FC<WidgetProps<OpenCodeState>> = ({ state, pcCon
                     )}
 
                     {task.detail && <div className="sc-oc-detail">{task.detail}</div>}
+                  </div>
+                )}
+
+                {!isActive && task.updatedAt > 0 && (
+                  <div className="sc-oc-ttl-bar" aria-hidden="true">
+                    <div
+                      className="sc-oc-ttl-fill"
+                      style={{ transform: `scaleX(${ttlRatio})` }}
+                    />
                   </div>
                 )}
               </div>

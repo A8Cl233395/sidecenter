@@ -81,7 +81,7 @@ export interface LayoutConfig {
   /** OLED burn-in protection: periodic pixel shift + gentle brightness reduction */
   burnInGuard: boolean;
   /** Minimum viewport inset (px) for rounded full-screen phone displays (0 = CSS env safe-area only) */
-  safeInset: 0 | 12 | 20;
+  safeInset: number;
   /** Screen keep-awake strategy for desk-side phone/tablet displays */
   keepAwake: KeepAwakeMode;
   /** Center stage layout: auto (grid on wide screens, single on phones), single, or grid */

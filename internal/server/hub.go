@@ -84,6 +84,7 @@ type Hub struct {
 	states    map[string]json.RawMessage
 	pc        *wsClient
 	displays  map[*wsClient]struct{}
+	beacons   map[*wsClient]struct{}
 	displayCh chan struct{}
 
 	pendingMu sync.Mutex
@@ -95,6 +96,7 @@ func NewHub() *Hub {
 	return &Hub{
 		states:    make(map[string]json.RawMessage),
 		displays:  make(map[*wsClient]struct{}),
+		beacons:   make(map[*wsClient]struct{}),
 		displayCh: make(chan struct{}),
 		pending:   make(map[string]*pendingAction),
 	}
@@ -407,9 +409,12 @@ func (h *Hub) broadcastPCStatus() {
 	status := protocol.PCStatus{
 		Connected: h.pc != nil,
 	}
-	displays := make([]*wsClient, 0, len(h.displays))
+	recipients := make([]*wsClient, 0, len(h.displays)+len(h.beacons))
 	for d := range h.displays {
-		displays = append(displays, d)
+		recipients = append(recipients, d)
+	}
+	for b := range h.beacons {
+		recipients = append(recipients, b)
 	}
 	h.mu.RUnlock()
 
@@ -418,13 +423,60 @@ func (h *Hub) broadcastPCStatus() {
 		Payload:   protocol.MustMarshal(status),
 		Timestamp: time.Now().UnixMilli(),
 	}
-	for _, d := range displays {
-		d.sendMsg(msg)
+	for _, r := range recipients {
+		r.sendMsg(msg)
+	}
+}
+
+func (h *Hub) handleBeaconWS(w http.ResponseWriter, r *http.Request) {
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Printf("[hub] beacon ws upgrade error: %v", err)
+		return
+	}
+	client := newWSClient(conn)
+	go client.writeLoop()
+
+	h.mu.Lock()
+	h.beacons[client] = struct{}{}
+	pcConnected := h.pc != nil
+	h.mu.Unlock()
+
+	log.Printf("[hub] beacon connected (%s, pc=%v)", r.RemoteAddr, pcConnected)
+	client.sendMsg(protocol.Message{
+		Type:      protocol.TypePCStatus,
+		Payload:   protocol.MustMarshal(protocol.PCStatus{Connected: pcConnected}),
+		Timestamp: time.Now().UnixMilli(),
+	})
+
+	defer func() {
+		h.mu.Lock()
+		delete(h.beacons, client)
+		h.mu.Unlock()
+		close(client.send)
+		log.Printf("[hub] beacon disconnected (%s)", r.RemoteAddr)
+	}()
+
+	conn.SetReadLimit(64 * 1024)
+	_ = conn.SetReadDeadline(time.Now().Add(protocol.WSPongWait))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(protocol.WSPongWait))
+	})
+	for {
+		if _, _, err := conn.ReadMessage(); err != nil {
+			return
+		}
 	}
 }
 
 // HandleDisplayWS handles WebSocket connections from modern Web Display clients.
+// When ?beacon=true (or ?beacon=1) is set, the connection only receives pc_status
+// updates and does not count as an active display.
 func (h *Hub) HandleDisplayWS(w http.ResponseWriter, r *http.Request) {
+	if q := r.URL.Query().Get("beacon"); q == "true" || q == "1" {
+		h.handleBeaconWS(w, r)
+		return
+	}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("[hub] display ws upgrade error: %v", err)

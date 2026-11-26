@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"log"
 	"net"
@@ -23,14 +24,19 @@ func main() {
 	addr := flag.String("addr", envOr("SIDECENTER_ADDR", ":8090"), "Listen address (e.g. :8090)")
 	token := flag.String("token", envOr("SIDECENTER_TOKEN", DefaultToken), "Optional shared auth token (empty = disabled)")
 	webDir := flag.String("web-dir", envOr("SIDECENTER_WEB_DIR", "web/dist"), "Path to built Web SPA directory")
-	tlsCert := flag.String("tls-cert", os.Getenv("SIDECENTER_TLS_CERT"), "Path to SSL/TLS certificate PEM file (e.g. fullchain.pem)")
-	tlsKey := flag.String("tls-key", os.Getenv("SIDECENTER_TLS_KEY"), "Path to SSL/TLS private key PEM file (e.g. privkey.pem)")
-	insecure := flag.Bool("insecure", os.Getenv("SIDECENTER_INSECURE") == "1", "Allow running without a formal SSL certificate (uses self-signed TLS and accepts plain HTTP/WS)")
+	tlsCert := flag.String("tls-cert", os.Getenv("SIDECENTER_TLS_CERT"), "Optional path to SSL/TLS certificate PEM file (enables HTTPS/WSS when paired with -tls-key)")
+	tlsKey := flag.String("tls-key", os.Getenv("SIDECENTER_TLS_KEY"), "Optional path to SSL/TLS private key PEM file (enables HTTPS/WSS when paired with -tls-cert)")
+	insecure := flag.Bool("insecure", os.Getenv("SIDECENTER_INSECURE") == "1", "When TLS cert/key are configured, also accept plain HTTP/WS on the same port")
 	flag.Parse()
 
-	tlsCfg, err := server.BuildTLSConfig(*tlsCert, *tlsKey, *insecure)
-	if err != nil {
-		log.Fatalf("[server] %v", err)
+	hasTLS := *tlsCert != "" || *tlsKey != ""
+	var tlsCfg *tls.Config
+	if hasTLS {
+		var err error
+		tlsCfg, err = server.BuildTLSConfig(*tlsCert, *tlsKey, false)
+		if err != nil {
+			log.Fatalf("[server] %v", err)
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -83,11 +89,16 @@ func main() {
 		log.Fatalf("[server] listen %s failed: %v", *addr, err)
 	}
 
-	listener := server.NewFlexTLSListener(ln, tlsCfg, *insecure && *tlsCert == "")
-	if *insecure && *tlsCert == "" {
-		log.Printf("[server] SideCenter Hub listening on %s in -insecure mode (self-signed HTTPS/WSS + plain HTTP/WS enabled, auth=%v, web=%s)", *addr, *token != "", absWebDir)
+	var listener net.Listener = ln
+	if hasTLS {
+		listener = server.NewFlexTLSListener(ln, tlsCfg, *insecure)
+		if *insecure {
+			log.Printf("[server] SideCenter Hub listening on %s (HTTPS/WSS + plain HTTP/WS, cert=%s, auth=%v, web=%s)", *addr, *tlsCert, *token != "", absWebDir)
+		} else {
+			log.Printf("[server] SideCenter Hub listening on %s with strict HTTPS/WSS (cert=%s, auth=%v, web=%s)", *addr, *tlsCert, *token != "", absWebDir)
+		}
 	} else {
-		log.Printf("[server] SideCenter Hub listening on %s with strict HTTPS/WSS (cert=%s, auth=%v, web=%s)", *addr, *tlsCert, *token != "", absWebDir)
+		log.Printf("[server] SideCenter Hub listening on %s (plain HTTP/WS, auth=%v, web=%s)", *addr, *token != "", absWebDir)
 	}
 
 	if err := srv.Serve(listener); err != nil && err != http.ErrServerClosed {
