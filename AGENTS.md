@@ -23,6 +23,7 @@ Follow the architectural invariants and conventions below whenever modifying or 
 
 2. **Compile-Time Co-Located Plugins (`plugins/<id>/`)**
    - Every feature lives in `plugins/<id>/` with `plugin.toml` and any combination of `pc/`, `server/`, `web/`.
+   - **Plugin pre-build via `//go:generate`**: `build.ps1` runs `go generate ./plugins/...` (under `CGO_ENABLED=0 GOOS=windows GOARCH=amd64`) right before building `sidecenter-pc.exe`. Plugins that need embedded helper binaries or generated assets MUST declare `//go:generate` inside their own `plugins/<id>/` directory rather than hardcoding plugin-specific steps in `build.ps1`.
    - **Never manually edit generated files**:
      - `internal/pc/plugins_gen.go`
      - `internal/server/plugins_gen.go`
@@ -88,10 +89,13 @@ export interface WebPlugin<TState = unknown> {
 
 | Plugin | Tiers | Key Implementation Notes |
 | :--- | :--- | :--- |
-| `clock` | `web` | Desk clock + HUB/PC status strip (`center`). |
+| `clock` | `web` | Desk clock + HUB/PC status strip (`center`, `right`). |
 | `media-smtc` | `pc`, `server`, `web` | PC: persistent PowerShell 5.1 WinRT SMTC bridge (`smtc_worker.ps1`) + pure-Go `winsqlite3.dll` reader for NetEase Cloud Music 3.x `webdb.dat` (`netease_windows.go`). Server: NetEase official lyric + `tlyric` Chinese translation API with LRCLIB fallback. Web: full-height scrolling bilingual lyrics (`center`) + compact dock (`bottom`). |
+| `opencode` | `pc`, `web` | PC: connects to local OpenCode SSE stream (gated on `WaitDisplays`) + Win32 window focus helper (`window_windows.go`). Web: live AI session/tool status (`center`, `right`). |
 | `perf-monitor` | `pc`, `web` | PC: `atiadlxx.dll` ADL2 (`PMLog` GPU usage/temp, `DedicatedVRAMUsage`, `FrameMetrics` FPS with 4s avg / 30s 1% low & max) + Win32 `NtQuerySystemInformation` / `CallNtPowerInformation` / `GlobalMemoryStatusEx`. Web: 2×2 dual-line sparkline grid (`center`), 4-row compact readout (`right`), optional Steam ribbon (`bottom`). |
 | `instant-replay` | `pc`, `web` | PC: `SendInput` with `MapVirtualKeyW` scan codes (default `Ctrl+Alt+Shift+S`) or OBS WebSocket v5 (`SIDECENTER_REPLAY_MODE=obs`). Web: compact 64px right-rail trigger tile with sliding wipe confirmation (`right`). |
+| `oopz` | `pc`, `web` | PC: connects to Oopz local WS `ws://127.0.0.1:10274` using both `screen.share` (mic/headphone control & `users_detail_updated`) and `overlay.oopz` (full channel members, names, local WebP avatars encoded as bounded data URIs, per-member talking/muted), tails `%TEMP%\oopz\log\*.log`, persists learned users in `%LOCALAPPDATA%\sidecenter\oopz_users.json`, and embeds a headless `oopz-overlay2.exe` stub via `//go:generate` + `//go:embed` that auto-replaces Oopz's overlay exe on connect (with `.bak` backup; opt out via `SIDECENTER_OOPZ_KEEP_OVERLAY=1`). Web: voice channel member grid + mic/headphone controls (`center`) and compact quick-toggle tile (`right`). |
+| `win-notify` | `pc`, `web` | PC: intercepts Windows toast notifications and suppresses PC popups via Focus Assist (`AlarmsOnly`) while a Web Display is active, restoring the saved profile on disconnect/shutdown. Web: notification feed with one-tap activation (`center`, `right`). |
 
 ---
 

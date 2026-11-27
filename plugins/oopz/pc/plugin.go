@@ -3,6 +3,7 @@ package pc
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,13 +23,16 @@ import (
 )
 
 const (
-	oopzWSURL          = "ws://127.0.0.1:10274"
-	oopzWSSubprotocol  = "screen.share"
-	maxTrackedMembers  = 64
-	maxUserCache       = 128
-	maxAreaNicknames   = 512
-	actionConfirmWait  = 1500 * time.Millisecond
-	fileSyncQuietAfter = 2 * time.Second
+	oopzWSURL              = "ws://127.0.0.1:10274"
+	oopzWSSubprotocol      = "screen.share"
+	oopzOverlaySubprotocol = "overlay.oopz"
+	maxTrackedMembers      = 64
+	maxUserCache           = 128
+	maxAvatarDataCache     = 64
+	maxAvatarFileBytes     = 96 * 1024
+	maxAreaNicknames       = 512
+	actionConfirmWait      = 1500 * time.Millisecond
+	fileSyncQuietAfter     = 2 * time.Second
 )
 
 // OopzMember represents one online participant in the current voice channel.
@@ -38,6 +42,7 @@ type OopzMember struct {
 	Avatar  string `json:"avatar,omitempty"`
 	IsSelf  bool   `json:"isSelf,omitempty"`
 	Talking bool   `json:"talking,omitempty"`
+	Muted   bool   `json:"muted,omitempty"`
 }
 
 // OopzState is published to Hub & Web Displays.
@@ -56,8 +61,22 @@ type OopzState struct {
 }
 
 type cachedUser struct {
-	Name   string
-	Avatar string
+	Name   string `json:"name,omitempty"`
+	Avatar string `json:"avatar,omitempty"`
+}
+
+type overlayMember struct {
+	UID     string
+	Name    string
+	Avatar  string
+	Talking bool
+	Muted   bool
+}
+
+type cachedAvatarData struct {
+	ModTime int64
+	Size    int64
+	DataURI string
 }
 
 type oopzPlugin struct {
@@ -81,10 +100,13 @@ type oopzPlugin struct {
 	activeNum       int
 	memberOrder     []string
 	memberSet       map[string]struct{}
+	overlayMembers  []overlayMember
 	pendingRemoteID string
 
-	userCache     map[string]cachedUser
-	areaNicknames map[string]map[string]string
+	userCache       map[string]cachedUser
+	userCacheLoaded bool
+	avatarDataCache map[string]cachedAvatarData
+	areaNicknames   map[string]map[string]string
 
 	logPath   string
 	logOffset int64
@@ -101,6 +123,7 @@ func init() {
 		headphoneEnabled: true,
 		memberSet:        make(map[string]struct{}),
 		userCache:        make(map[string]cachedUser),
+		avatarDataCache:  make(map[string]cachedAvatarData),
 		areaNicknames:    make(map[string]map[string]string),
 	})
 }
@@ -114,7 +137,7 @@ func (p *oopzPlugin) Start(ctx context.Context, pctx plugin.PCContext) error {
 		return ctx.Err()
 	}
 
-	// Gate both local WebSocket and log/file sync on WaitDisplays so PC uses ~0% CPU
+	// Gate both local WebSockets and log/file sync on WaitDisplays so PC uses ~0% CPU
 	// and opens 0 sockets/timers whenever no Web Display is active.
 	for {
 		if !pctx.WaitDisplays(ctx) {
@@ -138,6 +161,22 @@ func (p *oopzPlugin) Start(ctx context.Context, pctx plugin.PCContext) error {
 			}
 		}()
 
+		overlayDone := make(chan struct{})
+		go func() {
+			defer close(overlayDone)
+			for sessCtx.Err() == nil {
+				err := p.runOverlayWSLoop(sessCtx)
+				if err != nil && !errors.Is(err, context.Canceled) {
+					p.clearOverlayMembers()
+				}
+				select {
+				case <-time.After(3 * time.Second):
+				case <-sessCtx.Done():
+					return
+				}
+			}
+		}()
+
 		p.bootstrapLocalState()
 		p.publishState(true)
 
@@ -151,6 +190,7 @@ func (p *oopzPlugin) Start(ctx context.Context, pctx plugin.PCContext) error {
 				ticker.Stop()
 				cancelSess()
 				<-wsDone
+				<-overlayDone
 				return ctx.Err()
 			}
 		}
@@ -158,6 +198,7 @@ func (p *oopzPlugin) Start(ctx context.Context, pctx plugin.PCContext) error {
 
 		cancelSess()
 		<-wsDone
+		<-overlayDone
 		p.onWSDisconnected()
 	}
 }
@@ -352,6 +393,7 @@ func (p *oopzPlugin) runWSLoop(ctx context.Context) error {
 	p.mu.Unlock()
 
 	// Refresh local audioSetting, profile, and replay current session log right after connecting.
+	p.ensureOverlayStub()
 	p.bootstrapLocalState()
 	p.publishState(false)
 	p.pctx.Logf("connected to Oopz local WebSocket: %s", oopzWSURL)
@@ -391,11 +433,161 @@ func (p *oopzPlugin) onWSDisconnected() {
 	p.activeNum = 0
 	p.memberOrder = nil
 	p.memberSet = make(map[string]struct{})
+	p.overlayMembers = nil
 	p.mu.Unlock()
 
 	if wasConnected {
 		p.publishState(false)
 	}
+}
+
+func (p *oopzPlugin) clearOverlayMembers() {
+	p.mu.Lock()
+	had := len(p.overlayMembers) > 0
+	p.overlayMembers = nil
+	p.mu.Unlock()
+	if had {
+		p.publishState(false)
+	}
+}
+
+func (p *oopzPlugin) runOverlayWSLoop(ctx context.Context) error {
+	dialer := websocket.Dialer{
+		HandshakeTimeout: 2 * time.Second,
+		Subprotocols:     []string{oopzOverlaySubprotocol},
+	}
+	conn, _, err := dialer.DialContext(ctx, oopzWSURL, http.Header{})
+	if err != nil {
+		return err
+	}
+
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-done:
+		}
+	}()
+	defer func() {
+		close(done)
+		_ = conn.Close()
+	}()
+
+	for {
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			return err
+		}
+		p.handleOverlayWSMessage(data)
+	}
+}
+
+func (p *oopzPlugin) handleOverlayWSMessage(raw []byte) {
+	var env struct {
+		Cmd     string `json:"cmd"`
+		Visible *bool  `json:"visible"`
+		Members []struct {
+			UID     string `json:"uid"`
+			Name    string `json:"name"`
+			Avatar  string `json:"avatar"`
+			Talking bool   `json:"talking"`
+			Muted   bool   `json:"muted"`
+		} `json:"members"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return
+	}
+	if env.Cmd != "members" {
+		return
+	}
+
+	list := make([]overlayMember, 0, len(env.Members))
+	for _, m := range env.Members {
+		if len(list) >= maxTrackedMembers {
+			break
+		}
+		name := strings.TrimSpace(m.Name)
+		if name == "" && m.UID == "" {
+			continue
+		}
+		list = append(list, overlayMember{
+			UID:     strings.TrimSpace(m.UID),
+			Name:    name,
+			Avatar:  strings.TrimSpace(m.Avatar),
+			Talking: m.Talking,
+			Muted:   m.Muted,
+		})
+	}
+
+	cacheDirty := false
+	p.mu.Lock()
+	p.overlayMembers = list
+	if len(list) > 0 && p.connected {
+		p.inChannel = true
+		if len(list) > p.activeNum {
+			p.activeNum = len(list)
+		}
+	}
+	for _, m := range list {
+		uid := m.UID
+		if uid == "" && m.Name != "" {
+			uid = p.findUIDByNameLocked(m.Name)
+		}
+		if uid != "" {
+			if p.upsertUserCacheLocked(uid, m.Name, m.Avatar) {
+				cacheDirty = true
+			}
+		}
+	}
+	p.mu.Unlock()
+
+	if cacheDirty {
+		p.saveUserCacheToDisk()
+	}
+	p.publishState(false)
+}
+
+func (p *oopzPlugin) findUIDByNameLocked(name string) string {
+	if name == "" {
+		return ""
+	}
+	if p.areaID != "" {
+		if am := p.areaNicknames[p.areaID]; am != nil {
+			for uid, nick := range am {
+				if nick == name {
+					return uid
+				}
+			}
+		}
+	}
+	for uid, cu := range p.userCache {
+		if cu.Name == name {
+			return uid
+		}
+	}
+	return ""
+}
+
+func (p *oopzPlugin) upsertUserCacheLocked(uid, name, avatar string) bool {
+	if uid == "" {
+		return false
+	}
+	if len(p.userCache) >= maxUserCache {
+		if _, exists := p.userCache[uid]; !exists {
+			p.evictOneUserCacheLocked()
+		}
+	}
+	prev := p.userCache[uid]
+	next := cachedUser{
+		Name:   nonEmpty(name, prev.Name),
+		Avatar: nonEmpty(avatar, prev.Avatar),
+	}
+	if next != prev {
+		p.userCache[uid] = next
+		return true
+	}
+	return false
 }
 
 func (p *oopzPlugin) handleWSMessage(raw []byte) {
@@ -483,27 +675,21 @@ func (p *oopzPlugin) handleWSMessage(raw []byte) {
 
 	case "users_detail_updated":
 		if len(env.Users) > 0 {
+			cacheDirty := false
 			p.mu.Lock()
 			for _, u := range env.Users {
 				if u.UID == "" {
 					continue
 				}
-				if len(p.userCache) >= maxUserCache {
-					if _, exists := p.userCache[u.UID]; !exists {
-						p.evictOneUserCacheLocked()
-					}
-				}
-				prev := p.userCache[u.UID]
-				next := cachedUser{
-					Name:   nonEmpty(u.Name, prev.Name),
-					Avatar: nonEmpty(u.Avatar, prev.Avatar),
-				}
-				if next != prev {
-					p.userCache[u.UID] = next
+				if p.upsertUserCacheLocked(u.UID, u.Name, u.Avatar) {
 					changed = true
+					cacheDirty = true
 				}
 			}
 			p.mu.Unlock()
+			if cacheDirty {
+				p.saveUserCacheToDisk()
+			}
 		}
 	}
 
@@ -522,11 +708,170 @@ func (p *oopzPlugin) evictOneUserCacheLocked() {
 }
 
 func (p *oopzPlugin) bootstrapLocalState() {
+	p.loadUserCacheFromDisk()
 	p.syncLogTail()
 	p.ensureSelfUID()
 	p.loadSelfProfile()
 	p.loadAreaNicknames()
 	p.syncAudioSettingFile(true)
+}
+
+func oopzUserCachePath() string {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "sidecenter", "oopz_users.json")
+}
+
+func (p *oopzPlugin) loadUserCacheFromDisk() {
+	p.mu.Lock()
+	if p.userCacheLoaded {
+		p.mu.Unlock()
+		return
+	}
+	p.userCacheLoaded = true
+	p.mu.Unlock()
+
+	b, err := os.ReadFile(oopzUserCachePath())
+	if err != nil {
+		return
+	}
+	var disk map[string]cachedUser
+	if err := json.Unmarshal(b, &disk); err != nil {
+		return
+	}
+	p.mu.Lock()
+	for uid, u := range disk {
+		if uid == "" || (u.Name == "" && u.Avatar == "") {
+			continue
+		}
+		if len(p.userCache) >= maxUserCache {
+			break
+		}
+		if _, exists := p.userCache[uid]; !exists {
+			p.userCache[uid] = u
+		}
+	}
+	p.mu.Unlock()
+}
+
+func (p *oopzPlugin) saveUserCacheToDisk() {
+	p.mu.Lock()
+	snap := make(map[string]cachedUser, len(p.userCache))
+	for uid, u := range p.userCache {
+		// Never persist huge inline data URIs; only persist URLs or local paths.
+		av := u.Avatar
+		if strings.HasPrefix(av, "data:") {
+			av = ""
+		}
+		if u.Name == "" && av == "" {
+			continue
+		}
+		snap[uid] = cachedUser{Name: u.Name, Avatar: av}
+	}
+	p.mu.Unlock()
+
+	path := oopzUserCachePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(path, b, 0o600)
+}
+
+// resolveAvatar converts a raw avatar value (HTTPS URL, data URI, or local Windows
+// cache path such as ...\screen_share_avatar_v0\<hash>.webp.png) into a browser-loadable
+// URL or data URI. Returns "" if a local path cannot be read or is too large.
+func (p *oopzPlugin) resolveAvatar(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "data:") {
+		return raw
+	}
+
+	// Prefer the much smaller sibling .webp file when Oopz passes a .webp.png path
+	// (e.g. 5 KB .webp vs 60-200 KB .webp.png).
+	path := raw
+	if strings.HasSuffix(lower, ".webp.png") {
+		webpPath := raw[:len(raw)-4]
+		if st, err := os.Stat(webpPath); err == nil && !st.IsDir() && st.Size() > 0 && st.Size() <= maxAvatarFileBytes {
+			path = webpPath
+		}
+	}
+
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() || st.Size() <= 0 || st.Size() > maxAvatarFileBytes {
+		return ""
+	}
+	modUnix := st.ModTime().UnixNano()
+	size := st.Size()
+
+	p.mu.Lock()
+	if cached, ok := p.avatarDataCache[path]; ok && cached.ModTime == modUnix && cached.Size == size {
+		p.mu.Unlock()
+		return cached.DataURI
+	}
+	p.mu.Unlock()
+
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) == 0 || len(b) > maxAvatarFileBytes {
+		return ""
+	}
+
+	mime := detectImageMIME(path, b)
+	if mime == "" {
+		return ""
+	}
+	dataURI := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b)
+
+	p.mu.Lock()
+	if len(p.avatarDataCache) >= maxAvatarDataCache {
+		for k := range p.avatarDataCache {
+			delete(p.avatarDataCache, k)
+			break
+		}
+	}
+	p.avatarDataCache[path] = cachedAvatarData{
+		ModTime: modUnix,
+		Size:    size,
+		DataURI: dataURI,
+	}
+	p.mu.Unlock()
+	return dataURI
+}
+
+func detectImageMIME(path string, data []byte) string {
+	if len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		return "image/webp"
+	}
+	if len(data) >= 8 && string(data[0:8]) == "\x89PNG\r\n\x1a\n" {
+		return "image/png"
+	}
+	if len(data) >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF {
+		return "image/jpeg"
+	}
+	if len(data) >= 6 && (string(data[0:6]) == "GIF87a" || string(data[0:6]) == "GIF89a") {
+		return "image/gif"
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".webp":
+		return "image/webp"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	default:
+		return ""
+	}
 }
 
 func oopzRoamingBase() string {
@@ -1060,6 +1405,7 @@ func (p *oopzPlugin) handlePersonLeaveLine(seg string) bool {
 			p.talking = false
 			p.memberOrder = nil
 			p.memberSet = make(map[string]struct{})
+			p.overlayMembers = nil
 			return true
 		}
 	}
@@ -1113,40 +1459,102 @@ func (p *oopzPlugin) publishState(force bool) {
 	}
 
 	p.mu.Lock()
-	members := make([]OopzMember, 0, len(p.memberOrder))
-	for _, uid := range p.memberOrder {
-		isSelf := uid == p.selfUID
-		name := ""
-		avatar := ""
-		if p.areaID != "" {
-			if am := p.areaNicknames[p.areaID]; am != nil {
-				name = am[uid]
+	var members []OopzMember
+	if p.inChannel && len(p.overlayMembers) > 0 {
+		// Oopz Game Overlay WebSocket provides all channel members with real names,
+		// local avatar paths, and per-member talking/muted states.
+		selfName := ""
+		if p.selfUID != "" {
+			if p.areaID != "" {
+				if am := p.areaNicknames[p.areaID]; am != nil {
+					selfName = am[p.selfUID]
+				}
+			}
+			if selfName == "" {
+				if cu, ok := p.userCache[p.selfUID]; ok {
+					selfName = cu.Name
+				}
 			}
 		}
-		if cu, ok := p.userCache[uid]; ok {
+
+		members = make([]OopzMember, 0, len(p.overlayMembers))
+		for _, om := range p.overlayMembers {
+			uid := om.UID
+			if uid == "" && om.Name != "" {
+				uid = p.findUIDByNameLocked(om.Name)
+			}
+			isSelf := (p.selfUID != "" && uid == p.selfUID) || (selfName != "" && om.Name == selfName)
+			if isSelf && p.selfUID != "" {
+				uid = p.selfUID
+			}
+			if uid == "" {
+				uid = "ov:" + om.Name
+			}
+			name := om.Name
 			if name == "" {
-				name = cu.Name
+				if isSelf {
+					name = "ME"
+				} else if len(uid) >= 6 {
+					name = "USER #" + strings.ToUpper(uid[:6])
+				} else {
+					name = uid
+				}
 			}
-			avatar = cu.Avatar
-		}
-		if name == "" {
-			if isSelf {
-				name = "ME"
-			} else if len(uid) >= 6 {
-				name = "USER #" + strings.ToUpper(uid[:6])
-			} else {
-				name = uid
+			avatar := om.Avatar
+			if avatar == "" && uid != "" {
+				if cu, ok := p.userCache[uid]; ok {
+					avatar = cu.Avatar
+				}
 			}
+			talking := om.Talking
+			if isSelf && p.talking {
+				talking = true
+			}
+			members = append(members, OopzMember{
+				UID:     uid,
+				Name:    name,
+				Avatar:  avatar,
+				IsSelf:  isSelf,
+				Talking: talking,
+				Muted:   om.Muted,
+			})
 		}
-		members = append(members, OopzMember{
-			UID:     uid,
-			Name:    name,
-			Avatar:  avatar,
-			IsSelf:  isSelf,
-			Talking: isSelf && p.talking,
-		})
+	} else {
+		members = make([]OopzMember, 0, len(p.memberOrder))
+		for _, uid := range p.memberOrder {
+			isSelf := uid == p.selfUID
+			name := ""
+			avatar := ""
+			if p.areaID != "" {
+				if am := p.areaNicknames[p.areaID]; am != nil {
+					name = am[uid]
+				}
+			}
+			if cu, ok := p.userCache[uid]; ok {
+				if name == "" {
+					name = cu.Name
+				}
+				avatar = cu.Avatar
+			}
+			if name == "" {
+				if isSelf {
+					name = "ME"
+				} else if len(uid) >= 6 {
+					name = "USER #" + strings.ToUpper(uid[:6])
+				} else {
+					name = uid
+				}
+			}
+			members = append(members, OopzMember{
+				UID:     uid,
+				Name:    name,
+				Avatar:  avatar,
+				IsSelf:  isSelf,
+				Talking: isSelf && p.talking,
+			})
+		}
 	}
-	// Put self first, then preserve join order.
+	// Put self first, then preserve join/overlay order.
 	sort.SliceStable(members, func(i, j int) bool {
 		if members[i].IsSelf != members[j].IsSelf {
 			return members[i].IsSelf
@@ -1173,6 +1581,13 @@ func (p *oopzPlugin) publishState(force bool) {
 		UpdatedAt:        time.Now().UnixMilli(),
 	}
 	p.mu.Unlock()
+
+	// Convert any local Windows avatar cache paths into inline data URIs outside p.mu.
+	for i := range st.Members {
+		if st.Members[i].Avatar != "" {
+			st.Members[i].Avatar = p.resolveAvatar(st.Members[i].Avatar)
+		}
+	}
 
 	sigBytes, _ := json.Marshal(struct {
 		C  bool

@@ -82,6 +82,8 @@ Write-Host "==> 3. Building Windows binaries (PC Agent + Hub Server)..." -Foregr
 $env:CGO_ENABLED = "0"
 $env:GOOS = "windows"
 $env:GOARCH = "amd64"
+go generate ./plugins/...
+if ($LASTEXITCODE -ne 0) { throw "plugin go generate failed" }
 go build -trimpath -ldflags="$PcLdFlags -H=windowsgui" -o (Join-Path $DistDir "sidecenter-pc.exe") ./cmd/pc
 if ($LASTEXITCODE -ne 0) { throw "build sidecenter-pc.exe failed" }
 go build -trimpath -ldflags="$ServerLdFlags" -o (Join-Path $DistDir "sidecenter-server.exe") ./cmd/server

@@ -7,6 +7,7 @@ interface OopzMember {
   avatar?: string;
   isSelf?: boolean;
   talking?: boolean;
+  muted?: boolean;
 }
 
 interface OopzState {
@@ -47,6 +48,14 @@ function avatarInitial(name: string): string {
   if (!s) return '?';
   return Array.from(s)[0].toUpperCase();
 }
+
+const MemberAvatarImg: React.FC<{ src: string; name: string }> = ({ src, name }) => {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return <span>{avatarInitial(name)}</span>;
+  }
+  return <img src={src} alt={name} onError={() => setFailed(true)} />;
+};
 
 const OopzCenterView: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, invoke }) => {
   const [pendingMic, setPendingMic] = useState(false);
@@ -115,7 +124,7 @@ const OopzCenterView: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, 
         {inChannel ? (
           <div className={`sc-oopz-members ${members.length <= 2 && extraCount === 0 ? 'is-single' : ''}`}>
             {members.map((m) => {
-              const isSelfMuted = Boolean(m.isSelf && !micEnabled);
+              const isMuted = Boolean(m.muted || (m.isSelf && !micEnabled));
               const isSelfDeafened = Boolean(m.isSelf && !headphoneEnabled);
               return (
                 <div
@@ -124,7 +133,7 @@ const OopzCenterView: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, 
                 >
                   <div className="sc-oopz-avatar">
                     {m.avatar ? (
-                      <img src={m.avatar} alt={m.name} />
+                      <MemberAvatarImg key={m.avatar} src={m.avatar} name={m.name} />
                     ) : (
                       <span>{avatarInitial(m.name)}</span>
                     )}
@@ -136,9 +145,9 @@ const OopzCenterView: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, 
                     </div>
                     <div className="sc-oopz-member-tags">
                       {m.talking && <span className="sc-oopz-mtag is-talk">SPEAKING</span>}
-                      {isSelfMuted && <span className="sc-oopz-mtag is-danger">已闭麦</span>}
+                      {isMuted && <span className="sc-oopz-mtag is-danger">已闭麦</span>}
                       {isSelfDeafened && <span className="sc-oopz-mtag is-danger">已闭听筒</span>}
-                      {!m.talking && !isSelfMuted && !isSelfDeafened && (
+                      {!m.talking && !isMuted && !isSelfDeafened && (
                         <span className="sc-oopz-mtag">ONLINE</span>
                       )}
                     </div>

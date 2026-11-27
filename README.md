@@ -28,8 +28,11 @@ sidecenter/
 ├── plugins/                # 所有功能插件（三端同目录）
 │   ├── clock/              # 纯 Web 插件：桌边时钟 + 连接状态 [web]
 │   ├── media-smtc/         # 三端插件：Windows SMTC + 网易云 3.x webdb.dat + 双语同步歌词 [pc, server, web]
+│   ├── opencode/           # 双端插件：OpenCode 本地会话状态监控与快捷切窗 [pc, web]
 │   ├── perf-monitor/       # 双端插件：atiadlxx.dll (FPS/GPU/VRAM) + Win32 (CPU/RAM) [pc, web]
-│   └── instant-replay/     # 双端插件：全局热键 (Ctrl+Alt+Shift+S) / OBS 保存即时回放 [pc, web]
+│   ├── instant-replay/     # 双端插件：全局热键 (Ctrl+Alt+Shift+S) / OBS 保存即时回放 [pc, web]
+│   ├── oopz/               # 双端插件：Oopz 语音频道成员/头像/说话状态同步 + 闭麦/闭听筒控制 [pc, web]
+│   └── win-notify/         # 双端插件：Windows 通知转发至副屏 + 专注助手免打扰接管 [pc, web]
 ├── web/                    # Vite + React + TypeScript 前端（Bun 构建）
 │   └── src/
 │       ├── sdk/            # WebPlugin / SlotRegistration 类型、WebSocket Hook、localStorage 布局管理
@@ -181,6 +184,7 @@ func (p *myPlugin) HandleAction(ctx context.Context, action string, payload json
 - 项目强制 `CGO_ENABLED=0`，调用 Windows DLL 请使用 `golang.org/x/sys/windows`（`NewLazySystemDLL`）。
 - 若涉及 Windows 专属 API，使用 `//go:build windows` 与 `//go:build !windows` 拆文件，确保非 Windows 交叉编译不报错。
 - 若需启动子进程，必须设置 `SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}`（`CREATE_NO_WINDOW`），防止在无窗口 GUI 模式下弹出黑框。
+- 若插件需要在编译期构建内嵌辅助程序或生成资源，直接在插件自身的 `*.go` 文件中声明标准 `//go:generate` 指令即可；`build.ps1` 会在编译 `sidecenter-pc.exe` 前统一执行 `go generate ./plugins/...`（参考 `plugins/oopz/pc/overlay_stub_windows.go`），无需修改根目录构建脚本。
 
 ---
 
@@ -291,6 +295,13 @@ HTTP 调试接口（可直接用 `curl` 验证）：
 - **模拟全局快捷键（`SendInput`）**（[hotkey_windows.go](plugins/instant-replay/pc/hotkey_windows.go)）：
   默认 `hotkey` 模式通过 `user32.dll` `SendInput` + `MapVirtualKeyW` 硬件扫描码向系统发送 `Ctrl+Alt+Shift+S`，属于盲发快捷键，无法得知录屏软件是否实际落盘成功（如使用 OBS，推荐切到 `SIDECENTER_REPLAY_MODE=obs` 直连 OBS WebSocket v5 获取真实回执）。
 
-### 4. PC Agent 无窗口托盘
+### 4. `oopz`（Oopz 语音同步与控制）
+- **双子协议接入本地 WebSocket（`ws://127.0.0.1:10274`）**（[plugin.go](plugins/oopz/pc/plugin.go)）：
+  - `screen.share` 子协议：用于实时双向同步闭麦/闭听筒状态与指令，并接收屏幕共享触发的 `users_detail_updated`。
+  - `overlay.oopz` 子协议：接入 Oopz 游戏内覆盖层通道，直接获取当前语音频道全员真实昵称、本地头像路径及每人的实时说话/闭麦状态；本地 `.webp.png` 头像优先读取同目录体积小 ~10 倍的 `.webp` 源文件转为内联 `data:image/webp;base64,...` 下发，同时将学到的用户信息持久化缓存到 `%LOCALAPPDATA%\sidecenter\oopz_users.json`。
+- **无窗口空壳自动替换 `oopz-overlay2.exe`**（[overlay_stub_windows.go](plugins/oopz/pc/overlay_stub_windows.go)、[overlay_stub/main.go](plugins/oopz/pc/overlay_stub/main.go)）：
+  - Oopz 仅在开启「游戏内覆盖层」时才会通过 `overlay.oopz` 推送全员资料。插件通过 `//go:generate` + `//go:embed` 内嵌一个零窗口、零 CPU 的空壳 `oopz-overlay2.exe`（沿用官方单实例互斥锁并阻塞等待父进程 `oopz.exe` 退出）；每次连上 Oopz 本地 WebSocket 时按 SHA-256 自动校验 `%LOCALAPPDATA%\oopz\overlay\oopz-overlay2.exe`，不一致时自动备份原文件为 `.bak` 并替换，既保留完整全员数据推送又避免主屏弹出浮窗（设置 `SIDECENTER_OOPZ_KEEP_OVERLAY=1` 可关闭自动替换）。
+
+### 5. PC Agent 无窗口托盘
 - **纯 Go 运行时生成 PNG 托盘图标**（[tray_windows.go](cmd/pc/tray_windows.go)）：
   通过 `Shell_NotifyIconW` 和 `CreateIconFromResourceEx`（Vista+ 支持直接传入 PNG 字节流）动态绘制图标，省去外部 `.ico` 文件与 CGO；GUI 模式（`-H=windowsgui`）下日志直接写入 `%TEMP%\sidecenter-pc.log` 以规避无效 `os.Stderr` 句柄。
