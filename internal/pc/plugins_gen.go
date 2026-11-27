@@ -7,5 +7,6 @@ import (
 	_ "sidecenter/plugins/opencode/pc"
 	_ "sidecenter/plugins/perf-monitor/pc"
 	_ "sidecenter/plugins/instant-replay/pc"
+	_ "sidecenter/plugins/oopz/pc"
 	_ "sidecenter/plugins/win-notify/pc"
 )

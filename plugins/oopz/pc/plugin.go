@@ -1,0 +1,1140 @@
+package pc
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"sidecenter/pkg/plugin"
+)
+
+const (
+	oopzWSURL          = "ws://127.0.0.1:10274"
+	oopzWSSubprotocol  = "screen.share"
+	maxTrackedMembers  = 64
+	maxUserCache       = 128
+	maxAreaNicknames   = 512
+	actionConfirmWait  = 1500 * time.Millisecond
+	fileSyncQuietAfter = 2 * time.Second
+)
+
+// OopzMember represents one online participant in the current voice channel.
+type OopzMember struct {
+	UID     string `json:"uid"`
+	Name    string `json:"name"`
+	Avatar  string `json:"avatar,omitempty"`
+	IsSelf  bool   `json:"isSelf,omitempty"`
+	Talking bool   `json:"talking,omitempty"`
+}
+
+// OopzState is published to Hub & Web Displays.
+type OopzState struct {
+	Connected        bool         `json:"connected"`
+	MicEnabled       bool         `json:"micEnabled"`
+	HeadphoneEnabled bool         `json:"headphoneEnabled"`
+	MicForbidden     bool         `json:"micForbidden,omitempty"`
+	Talking          bool         `json:"talking,omitempty"`
+	InChannel        bool         `json:"inChannel"`
+	AreaID           string       `json:"areaId,omitempty"`
+	ChannelID        string       `json:"channelId,omitempty"`
+	ActiveNum        int          `json:"activeNum"`
+	Members          []OopzMember `json:"members"`
+	UpdatedAt        int64        `json:"updatedAt"`
+}
+
+type cachedUser struct {
+	Name   string
+	Avatar string
+}
+
+type oopzPlugin struct {
+	mu               sync.Mutex
+	writeMu          sync.Mutex
+	pctx             plugin.PCContext
+	wsConn           *websocket.Conn
+	connected        bool
+	selfUID          string
+	micEnabled       bool
+	headphoneEnabled bool
+	micForbidden     bool
+	talking          bool
+	lastWSMicAt      time.Time
+	lastWSHPAt       time.Time
+	audioFileMod     time.Time
+
+	inChannel   bool
+	areaID      string
+	channelID   string
+	activeNum   int
+	memberOrder []string
+	memberSet   map[string]struct{}
+
+	userCache     map[string]cachedUser
+	areaNicknames map[string]map[string]string
+
+	logPath   string
+	logOffset int64
+
+	micWaiters []chan bool
+	hpWaiters  []chan bool
+
+	lastPub string
+}
+
+func init() {
+	plugin.RegisterPC(&oopzPlugin{
+		micEnabled:       true,
+		headphoneEnabled: true,
+		memberSet:        make(map[string]struct{}),
+		userCache:        make(map[string]cachedUser),
+		areaNicknames:    make(map[string]map[string]string),
+	})
+}
+
+func (p *oopzPlugin) ID() string { return "oopz" }
+
+func (p *oopzPlugin) Start(ctx context.Context, pctx plugin.PCContext) error {
+	p.pctx = pctx
+	if runtime.GOOS != "windows" {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	// Gate both local WebSocket and log/file sync on WaitDisplays so PC uses ~0% CPU
+	// and opens 0 sockets/timers whenever no Web Display is active.
+	for {
+		if !pctx.WaitDisplays(ctx) {
+			return ctx.Err()
+		}
+
+		sessCtx, cancelSess := context.WithCancel(ctx)
+		wsDone := make(chan struct{})
+		go func() {
+			defer close(wsDone)
+			for sessCtx.Err() == nil {
+				err := p.runWSLoop(sessCtx)
+				if err != nil && !errors.Is(err, context.Canceled) {
+					p.onWSDisconnected()
+				}
+				select {
+				case <-time.After(3 * time.Second):
+				case <-sessCtx.Done():
+					return
+				}
+			}
+		}()
+
+		p.bootstrapLocalState()
+		p.publishState(true)
+
+		ticker := time.NewTicker(1 * time.Second)
+		for pctx.HasDisplays() {
+			select {
+			case <-ticker.C:
+				p.syncLogTail()
+				p.syncAudioSettingFile(false)
+			case <-ctx.Done():
+				ticker.Stop()
+				cancelSess()
+				<-wsDone
+				return ctx.Err()
+			}
+		}
+		ticker.Stop()
+
+		cancelSess()
+		<-wsDone
+		p.onWSDisconnected()
+	}
+}
+
+func (p *oopzPlugin) HandleAction(ctx context.Context, action string, payload json.RawMessage) (any, error) {
+	if runtime.GOOS != "windows" {
+		return nil, errors.New("oopz plugin is only supported on Windows")
+	}
+
+	switch action {
+	case "set_mic", "toggle_mic":
+		var target bool
+		if action == "toggle_mic" {
+			p.mu.Lock()
+			target = !(p.micEnabled && p.headphoneEnabled)
+			p.mu.Unlock()
+		} else {
+			var req struct {
+				Enabled *bool `json:"enabled"`
+			}
+			if err := json.Unmarshal(payload, &req); err != nil {
+				return nil, fmt.Errorf("invalid set_mic payload: %w", err)
+			}
+			if req.Enabled == nil {
+				p.mu.Lock()
+				target = !(p.micEnabled && p.headphoneEnabled)
+				p.mu.Unlock()
+			} else {
+				target = *req.Enabled
+			}
+		}
+		confirmed, err := p.sendMicEnabled(ctx, target)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "micEnabled": confirmed}, nil
+
+	case "set_headphone", "toggle_headphone":
+		var target bool
+		if action == "toggle_headphone" {
+			p.mu.Lock()
+			target = !p.headphoneEnabled
+			p.mu.Unlock()
+		} else {
+			var req struct {
+				Enabled *bool `json:"enabled"`
+			}
+			if err := json.Unmarshal(payload, &req); err != nil {
+				return nil, fmt.Errorf("invalid set_headphone payload: %w", err)
+			}
+			if req.Enabled == nil {
+				p.mu.Lock()
+				target = !p.headphoneEnabled
+				p.mu.Unlock()
+			} else {
+				target = *req.Enabled
+			}
+		}
+		confirmed, err := p.sendHeadphoneEnabled(ctx, target)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "headphoneEnabled": confirmed}, nil
+
+	default:
+		return nil, fmt.Errorf("unsupported oopz action: %s", action)
+	}
+}
+
+func (p *oopzPlugin) sendMicEnabled(ctx context.Context, enabled bool) (bool, error) {
+	p.mu.Lock()
+	conn := p.wsConn
+	if conn == nil || !p.connected {
+		p.mu.Unlock()
+		return false, errors.New("oopz is not running")
+	}
+	waitCh := make(chan bool, 1)
+	p.micWaiters = append(p.micWaiters, waitCh)
+	p.mu.Unlock()
+
+	defer p.removeMicWaiter(waitCh)
+
+	msg := map[string]any{
+		"cmd":     "update_mic_enabled",
+		"enabled": enabled,
+	}
+	if err := p.writeWSJSON(conn, msg); err != nil {
+		return false, fmt.Errorf("send update_mic_enabled: %w", err)
+	}
+
+	timer := time.NewTimer(actionConfirmWait)
+	defer timer.Stop()
+	select {
+	case actual := <-waitCh:
+		return actual, nil
+	case <-timer.C:
+		// If OOPZ didn't broadcast back (e.g. already at requested value), return authoritative state.
+		p.mu.Lock()
+		actual := p.micEnabled
+		p.mu.Unlock()
+		return actual, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func (p *oopzPlugin) sendHeadphoneEnabled(ctx context.Context, enabled bool) (bool, error) {
+	p.mu.Lock()
+	conn := p.wsConn
+	if conn == nil || !p.connected {
+		p.mu.Unlock()
+		return false, errors.New("oopz is not running")
+	}
+	waitCh := make(chan bool, 1)
+	p.hpWaiters = append(p.hpWaiters, waitCh)
+	p.mu.Unlock()
+
+	defer p.removeHPWaiter(waitCh)
+
+	msg := map[string]any{
+		"cmd":     "update_headphone_enabled",
+		"enabled": enabled,
+	}
+	if err := p.writeWSJSON(conn, msg); err != nil {
+		return false, fmt.Errorf("send update_headphone_enabled: %w", err)
+	}
+
+	timer := time.NewTimer(actionConfirmWait)
+	defer timer.Stop()
+	select {
+	case actual := <-waitCh:
+		return actual, nil
+	case <-timer.C:
+		p.mu.Lock()
+		actual := p.headphoneEnabled
+		p.mu.Unlock()
+		return actual, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func (p *oopzPlugin) removeMicWaiter(target chan bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i, ch := range p.micWaiters {
+		if ch == target {
+			p.micWaiters = append(p.micWaiters[:i], p.micWaiters[i+1:]...)
+			break
+		}
+	}
+}
+
+func (p *oopzPlugin) removeHPWaiter(target chan bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i, ch := range p.hpWaiters {
+		if ch == target {
+			p.hpWaiters = append(p.hpWaiters[:i], p.hpWaiters[i+1:]...)
+			break
+		}
+	}
+}
+
+func (p *oopzPlugin) writeWSJSON(conn *websocket.Conn, v any) error {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	return conn.WriteJSON(v)
+}
+
+func (p *oopzPlugin) runWSLoop(ctx context.Context) error {
+	dialer := websocket.Dialer{
+		HandshakeTimeout: 2 * time.Second,
+		Subprotocols:     []string{oopzWSSubprotocol},
+	}
+	conn, _, err := dialer.DialContext(ctx, oopzWSURL, http.Header{})
+	if err != nil {
+		return err
+	}
+
+	p.mu.Lock()
+	p.wsConn = conn
+	p.connected = true
+	p.logOffset = 0
+	p.inChannel = false
+	p.areaID = ""
+	p.channelID = ""
+	p.activeNum = 0
+	p.memberOrder = nil
+	p.memberSet = make(map[string]struct{})
+	p.mu.Unlock()
+
+	// Refresh local audioSetting, profile, and replay current session log right after connecting.
+	p.bootstrapLocalState()
+	p.publishState(false)
+	p.pctx.Logf("connected to Oopz local WebSocket: %s", oopzWSURL)
+
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-done:
+		}
+	}()
+	defer func() {
+		close(done)
+		_ = conn.Close()
+	}()
+
+	for {
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			return err
+		}
+		p.handleWSMessage(data)
+	}
+}
+
+func (p *oopzPlugin) onWSDisconnected() {
+	p.mu.Lock()
+	wasConnected := p.connected
+	p.wsConn = nil
+	p.connected = false
+	p.talking = false
+	p.micForbidden = false
+	p.inChannel = false
+	p.areaID = ""
+	p.channelID = ""
+	p.activeNum = 0
+	p.memberOrder = nil
+	p.memberSet = make(map[string]struct{})
+	p.mu.Unlock()
+
+	if wasConnected {
+		p.publishState(false)
+	}
+}
+
+func (p *oopzPlugin) handleWSMessage(raw []byte) {
+	var env struct {
+		Cmd                   string `json:"cmd"`
+		MicrophoneEnabled     *bool  `json:"microphoneEnabled"`
+		HeadphoneEnabled      *bool  `json:"headphoneEnabled"`
+		PersonIsTalking       *bool  `json:"personIsTalking"`
+		MicrophoneIsForbidden *bool  `json:"microphoneIsForbidden"`
+		Users                 []struct {
+			UID    string `json:"uid"`
+			Name   string `json:"name"`
+			Avatar string `json:"avatar"`
+		} `json:"users"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return
+	}
+
+	now := time.Now()
+	changed := false
+
+	switch env.Cmd {
+	case "screen_share_mic_enabled":
+		if env.MicrophoneEnabled != nil {
+			val := *env.MicrophoneEnabled
+			p.mu.Lock()
+			if p.micEnabled != val {
+				p.micEnabled = val
+				changed = true
+			}
+			p.lastWSMicAt = now
+			waiters := p.micWaiters
+			p.micWaiters = nil
+			p.mu.Unlock()
+			for _, ch := range waiters {
+				select {
+				case ch <- val:
+				default:
+				}
+			}
+		}
+
+	case "screen_share_headphone_enabled":
+		if env.HeadphoneEnabled != nil {
+			val := *env.HeadphoneEnabled
+			p.mu.Lock()
+			if p.headphoneEnabled != val {
+				p.headphoneEnabled = val
+				changed = true
+			}
+			p.lastWSHPAt = now
+			waiters := p.hpWaiters
+			p.hpWaiters = nil
+			p.mu.Unlock()
+			for _, ch := range waiters {
+				select {
+				case ch <- val:
+				default:
+				}
+			}
+		}
+
+	case "screen_share_person_talking":
+		if env.PersonIsTalking != nil {
+			val := *env.PersonIsTalking
+			p.mu.Lock()
+			if p.talking != val {
+				p.talking = val
+				changed = true
+			}
+			p.mu.Unlock()
+		}
+
+	case "screen_share_mic_forbidden":
+		if env.MicrophoneIsForbidden != nil {
+			val := *env.MicrophoneIsForbidden
+			p.mu.Lock()
+			if p.micForbidden != val {
+				p.micForbidden = val
+				changed = true
+			}
+			p.mu.Unlock()
+		}
+
+	case "users_detail_updated":
+		if len(env.Users) > 0 {
+			p.mu.Lock()
+			for _, u := range env.Users {
+				if u.UID == "" {
+					continue
+				}
+				if len(p.userCache) >= maxUserCache {
+					if _, exists := p.userCache[u.UID]; !exists {
+						p.evictOneUserCacheLocked()
+					}
+				}
+				prev := p.userCache[u.UID]
+				next := cachedUser{
+					Name:   nonEmpty(u.Name, prev.Name),
+					Avatar: nonEmpty(u.Avatar, prev.Avatar),
+				}
+				if next != prev {
+					p.userCache[u.UID] = next
+					changed = true
+				}
+			}
+			p.mu.Unlock()
+		}
+	}
+
+	if changed {
+		p.publishState(false)
+	}
+}
+
+func (p *oopzPlugin) evictOneUserCacheLocked() {
+	for k := range p.userCache {
+		if k != p.selfUID {
+			delete(p.userCache, k)
+			return
+		}
+	}
+}
+
+func (p *oopzPlugin) bootstrapLocalState() {
+	p.syncLogTail()
+	p.ensureSelfUID()
+	p.loadSelfProfile()
+	p.loadAreaNicknames()
+	p.syncAudioSettingFile(true)
+}
+
+func oopzRoamingBase() string {
+	appData := os.Getenv("APPDATA")
+	if appData == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		appData = filepath.Join(home, "AppData", "Roaming")
+	}
+	return filepath.Join(appData, "oopz")
+}
+
+func oopzLogDir() string {
+	tmp := os.TempDir()
+	return filepath.Join(tmp, "oopz", "log")
+}
+
+func (p *oopzPlugin) ensureSelfUID() {
+	p.mu.Lock()
+	uid := p.selfUID
+	p.mu.Unlock()
+	if uid != "" {
+		return
+	}
+
+	// Scan %APPDATA%\oopz\<32-hex-uid>\audioSetting\audioSetting for the most recently modified user dir.
+	base := oopzRoamingBase()
+	if base == "" {
+		return
+	}
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return
+	}
+	var bestUID string
+	var bestTime time.Time
+	for _, e := range entries {
+		if !e.IsDir() || !isHexUID(e.Name()) {
+			continue
+		}
+		st, err := os.Stat(filepath.Join(base, e.Name(), "audioSetting", "audioSetting"))
+		if err == nil && st.ModTime().After(bestTime) {
+			bestTime = st.ModTime()
+			bestUID = e.Name()
+		}
+	}
+	if bestUID != "" {
+		p.mu.Lock()
+		if p.selfUID == "" {
+			p.selfUID = bestUID
+		}
+		p.mu.Unlock()
+	}
+}
+
+func isHexUID(s string) bool {
+	if len(s) != 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *oopzPlugin) loadSelfProfile() {
+	p.mu.Lock()
+	uid := p.selfUID
+	p.mu.Unlock()
+	if uid == "" {
+		return
+	}
+
+	path := filepath.Join(oopzRoamingBase(), uid, "user_detail_cache_key", "user_detail_cache_key")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var outer struct {
+		Raw string `json:"user_detail_cache_key"`
+	}
+	if err := json.Unmarshal(b, &outer); err != nil || outer.Raw == "" {
+		return
+	}
+	var inner struct {
+		Data struct {
+			UID    string `json:"uid"`
+			Name   string `json:"name"`
+			Avatar string `json:"avatar"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(outer.Raw), &inner); err != nil {
+		return
+	}
+	if inner.Data.UID == "" {
+		inner.Data.UID = uid
+	}
+	if inner.Data.Name != "" || inner.Data.Avatar != "" {
+		p.mu.Lock()
+		p.userCache[inner.Data.UID] = cachedUser{
+			Name:   inner.Data.Name,
+			Avatar: inner.Data.Avatar,
+		}
+		p.mu.Unlock()
+	}
+}
+
+func (p *oopzPlugin) loadAreaNicknames() {
+	p.mu.Lock()
+	uid := p.selfUID
+	p.mu.Unlock()
+	if uid == "" {
+		return
+	}
+	path := filepath.Join(oopzRoamingBase(), uid, "Area_Nickname_Scope", "Area_Nickname_Map")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var raw map[string]map[string]string
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return
+	}
+	filtered := make(map[string]map[string]string)
+	count := 0
+	for area, m := range raw {
+		for u, nick := range m {
+			nick = strings.TrimSpace(nick)
+			if nick == "" {
+				continue
+			}
+			if count >= maxAreaNicknames {
+				break
+			}
+			if filtered[area] == nil {
+				filtered[area] = make(map[string]string)
+			}
+			filtered[area][u] = nick
+			count++
+		}
+	}
+	p.mu.Lock()
+	p.areaNicknames = filtered
+	p.mu.Unlock()
+}
+
+func (p *oopzPlugin) syncAudioSettingFile(force bool) {
+	p.mu.Lock()
+	uid := p.selfUID
+	lastMod := p.audioFileMod
+	p.mu.Unlock()
+	if uid == "" {
+		return
+	}
+
+	path := filepath.Join(oopzRoamingBase(), uid, "audioSetting", "audioSetting")
+	st, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	if !force && !st.ModTime().After(lastMod) {
+		return
+	}
+
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var doc struct {
+		Audio struct {
+			MicrophoneEnabled *bool `json:"microphoneEnabled"`
+			HeadsetEnabled    *bool `json:"headsetEnabled"`
+		} `json:"audioSettingObject"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return
+	}
+
+	now := time.Now()
+	changed := false
+	p.mu.Lock()
+	p.audioFileMod = st.ModTime()
+	if doc.Audio.MicrophoneEnabled != nil {
+		if force || now.Sub(p.lastWSMicAt) > fileSyncQuietAfter {
+			if p.micEnabled != *doc.Audio.MicrophoneEnabled {
+				p.micEnabled = *doc.Audio.MicrophoneEnabled
+				changed = true
+			}
+		}
+	}
+	if doc.Audio.HeadsetEnabled != nil {
+		if force || now.Sub(p.lastWSHPAt) > fileSyncQuietAfter {
+			if p.headphoneEnabled != *doc.Audio.HeadsetEnabled {
+				p.headphoneEnabled = *doc.Audio.HeadsetEnabled
+				changed = true
+			}
+		}
+	}
+	p.mu.Unlock()
+
+	if changed {
+		p.publishState(false)
+	}
+}
+
+func findLatestLogFile(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var bestPath string
+	var bestTime time.Time
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".log") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if info.ModTime().After(bestTime) {
+			bestTime = info.ModTime()
+			bestPath = filepath.Join(dir, e.Name())
+		}
+	}
+	return bestPath
+}
+
+func (p *oopzPlugin) syncLogTail() {
+	latest := findLatestLogFile(oopzLogDir())
+	if latest == "" {
+		return
+	}
+
+	p.mu.Lock()
+	curPath := p.logPath
+	curOffset := p.logOffset
+	connected := p.connected
+	p.mu.Unlock()
+
+	// If OOPZ switched to a newer log file (restart), reset channel state and read from 0.
+	if latest != curPath {
+		p.mu.Lock()
+		p.logPath = latest
+		p.logOffset = 0
+		p.inChannel = false
+		p.areaID = ""
+		p.channelID = ""
+		p.activeNum = 0
+		p.memberOrder = nil
+		p.memberSet = make(map[string]struct{})
+		p.mu.Unlock()
+		curPath = latest
+		curOffset = 0
+	}
+
+	// Only replay channel membership when OOPZ is actually running (or to discover selfUID).
+	st, err := os.Stat(curPath)
+	if err != nil {
+		return
+	}
+	if st.Size() < curOffset {
+		curOffset = 0
+	}
+	if st.Size() == curOffset {
+		return
+	}
+
+	f, err := os.Open(curPath)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+
+	if curOffset > 0 {
+		if _, err := f.Seek(curOffset, io.SeekStart); err != nil {
+			return
+		}
+	}
+
+	reader := bufio.NewReaderSize(f, 32*1024)
+	changed := false
+	newOffset := curOffset
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			if err == nil {
+				newOffset += int64(len(line))
+				if p.parseLogLine(strings.TrimRight(line, "\r\n"), connected) {
+					changed = true
+				}
+			} else {
+				// Partial trailing line without newline: stop and retry on next tick.
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+
+	p.mu.Lock()
+	p.logOffset = newOffset
+	p.mu.Unlock()
+
+	if changed {
+		p.publishState(false)
+	}
+}
+
+func (p *oopzPlugin) parseLogLine(line string, connected bool) bool {
+	// Extract self UID from [version information] line:
+	// ... || [version information]: ...||<uid>||<jwt>||...
+	if idx := strings.Index(line, "[version information]:"); idx >= 0 {
+		parts := strings.Split(line[idx:], "||")
+		if len(parts) >= 2 {
+			uid := strings.TrimSpace(parts[1])
+			if isHexUID(uid) {
+				p.mu.Lock()
+				if p.selfUID != uid {
+					p.selfUID = uid
+				}
+				p.mu.Unlock()
+			}
+		}
+		return false
+	}
+
+	if !connected {
+		return false
+	}
+
+	if idx := strings.Index(line, "PackageType.areaPersonEnter"); idx >= 0 {
+		return p.handlePersonEnterLine(line[idx:])
+	}
+	if idx := strings.Index(line, "PackageType.areaPersonLeave"); idx >= 0 {
+		return p.handlePersonLeaveLine(line[idx:])
+	}
+	return false
+}
+
+func extractJSONObject(s string) string {
+	start := strings.IndexByte(s, '{')
+	end := strings.LastIndexByte(s, '}')
+	if start < 0 || end <= start {
+		return ""
+	}
+	return s[start : end+1]
+}
+
+func (p *oopzPlugin) handlePersonEnterLine(seg string) bool {
+	raw := extractJSONObject(seg)
+	if raw == "" {
+		return false
+	}
+	var ev struct {
+		Area        string   `json:"area"`
+		Channel     string   `json:"channel"`
+		Persons     []string `json:"persons"`
+		FromChannel string   `json:"fromChannel"`
+		ActiveNum   int      `json:"activeNum"`
+	}
+	if err := json.Unmarshal([]byte(raw), &ev); err != nil || ev.Channel == "" {
+		return false
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	selfIn := false
+	for _, uid := range ev.Persons {
+		if uid != "" && uid == p.selfUID {
+			selfIn = true
+			break
+		}
+	}
+
+	if selfIn {
+		sameChan := p.inChannel && p.channelID == ev.Channel
+		p.inChannel = true
+		p.areaID = ev.Area
+		p.channelID = ev.Channel
+		if !sameChan {
+			p.memberOrder = nil
+			p.memberSet = make(map[string]struct{})
+		}
+		for _, uid := range ev.Persons {
+			p.addMemberLocked(uid)
+		}
+		if ev.ActiveNum > 0 {
+			p.activeNum = ev.ActiveNum
+		} else if p.activeNum < len(p.memberOrder) {
+			p.activeNum = len(p.memberOrder)
+		}
+		return true
+	}
+
+	if !p.inChannel {
+		return false
+	}
+
+	// Someone joined our current channel.
+	if ev.Channel == p.channelID {
+		for _, uid := range ev.Persons {
+			p.addMemberLocked(uid)
+		}
+		if ev.ActiveNum > 0 {
+			p.activeNum = ev.ActiveNum
+		} else if len(p.memberOrder) > p.activeNum {
+			p.activeNum = len(p.memberOrder)
+		}
+		return true
+	}
+
+	// Someone moved out of our current channel into another channel.
+	if ev.FromChannel != "" && ev.FromChannel == p.channelID {
+		removed := false
+		for _, uid := range ev.Persons {
+			if p.removeMemberLocked(uid) {
+				removed = true
+			}
+		}
+		if removed && p.activeNum > len(p.memberOrder) {
+			p.activeNum--
+		}
+		return removed
+	}
+
+	return false
+}
+
+func (p *oopzPlugin) handlePersonLeaveLine(seg string) bool {
+	raw := extractJSONObject(seg)
+	if raw == "" {
+		return false
+	}
+	var ev struct {
+		Area      string   `json:"area"`
+		Channel   string   `json:"channel"`
+		Persons   []string `json:"persons"`
+		ActiveNum int      `json:"activeNum"`
+	}
+	if err := json.Unmarshal([]byte(raw), &ev); err != nil || ev.Channel == "" {
+		return false
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if !p.inChannel || ev.Channel != p.channelID {
+		return false
+	}
+
+	for _, uid := range ev.Persons {
+		if uid != "" && uid == p.selfUID {
+			p.inChannel = false
+			p.areaID = ""
+			p.channelID = ""
+			p.activeNum = 0
+			p.talking = false
+			p.memberOrder = nil
+			p.memberSet = make(map[string]struct{})
+			return true
+		}
+	}
+
+	for _, uid := range ev.Persons {
+		p.removeMemberLocked(uid)
+	}
+	if ev.ActiveNum >= 0 {
+		p.activeNum = ev.ActiveNum
+	}
+	if p.activeNum < len(p.memberOrder) {
+		p.activeNum = len(p.memberOrder)
+	}
+	return true
+}
+
+func (p *oopzPlugin) addMemberLocked(uid string) {
+	if uid == "" {
+		return
+	}
+	if _, ok := p.memberSet[uid]; ok {
+		return
+	}
+	if len(p.memberOrder) >= maxTrackedMembers {
+		return
+	}
+	p.memberSet[uid] = struct{}{}
+	p.memberOrder = append(p.memberOrder, uid)
+}
+
+func (p *oopzPlugin) removeMemberLocked(uid string) bool {
+	if _, ok := p.memberSet[uid]; !ok {
+		return false
+	}
+	delete(p.memberSet, uid)
+	for i, id := range p.memberOrder {
+		if id == uid {
+			p.memberOrder = append(p.memberOrder[:i], p.memberOrder[i+1:]...)
+			break
+		}
+	}
+	return true
+}
+
+func (p *oopzPlugin) publishState(force bool) {
+	if p.pctx == nil {
+		return
+	}
+	if !force && !p.pctx.HasDisplays() {
+		return
+	}
+
+	p.mu.Lock()
+	members := make([]OopzMember, 0, len(p.memberOrder))
+	for _, uid := range p.memberOrder {
+		isSelf := uid == p.selfUID
+		name := ""
+		avatar := ""
+		if p.areaID != "" {
+			if am := p.areaNicknames[p.areaID]; am != nil {
+				name = am[uid]
+			}
+		}
+		if cu, ok := p.userCache[uid]; ok {
+			if name == "" {
+				name = cu.Name
+			}
+			avatar = cu.Avatar
+		}
+		if name == "" {
+			if isSelf {
+				name = "ME"
+			} else if len(uid) >= 6 {
+				name = "USER #" + strings.ToUpper(uid[:6])
+			} else {
+				name = uid
+			}
+		}
+		members = append(members, OopzMember{
+			UID:     uid,
+			Name:    name,
+			Avatar:  avatar,
+			IsSelf:  isSelf,
+			Talking: isSelf && p.talking,
+		})
+	}
+	// Put self first, then preserve join order.
+	sort.SliceStable(members, func(i, j int) bool {
+		if members[i].IsSelf != members[j].IsSelf {
+			return members[i].IsSelf
+		}
+		return false
+	})
+
+	activeNum := p.activeNum
+	if p.inChannel && activeNum < len(members) {
+		activeNum = len(members)
+	}
+
+	st := OopzState{
+		Connected:        p.connected,
+		MicEnabled:       p.micEnabled,
+		HeadphoneEnabled: p.headphoneEnabled,
+		MicForbidden:     p.micForbidden,
+		Talking:          p.talking,
+		InChannel:        p.inChannel,
+		AreaID:           p.areaID,
+		ChannelID:        p.channelID,
+		ActiveNum:        activeNum,
+		Members:          members,
+		UpdatedAt:        time.Now().UnixMilli(),
+	}
+	p.mu.Unlock()
+
+	sigBytes, _ := json.Marshal(struct {
+		C  bool
+		M  bool
+		H  bool
+		F  bool
+		T  bool
+		In bool
+		A  string
+		Ch string
+		N  int
+		Mb []OopzMember
+	}{st.Connected, st.MicEnabled, st.HeadphoneEnabled, st.MicForbidden, st.Talking, st.InChannel, st.AreaID, st.ChannelID, st.ActiveNum, st.Members})
+	sig := string(sigBytes)
+
+	p.mu.Lock()
+	if !force && sig == p.lastPub {
+		p.mu.Unlock()
+		return
+	}
+	p.lastPub = sig
+	p.mu.Unlock()
+
+	p.pctx.PublishState(st)
+}
+
+func nonEmpty(v, fallback string) string {
+	if strings.TrimSpace(v) != "" {
+		return v
+	}
+	return fallback
+}

@@ -113,49 +113,60 @@ func (p *openCodePlugin) Start(ctx context.Context, pctx plugin.PCContext) error
 		return ctx.Err()
 	}
 
-	// Publish fresh state whenever a Web Display wakes up, and expire finished sessions after 60s.
-	go func() {
-		for {
-			if !pctx.WaitDisplays(ctx) {
-				return
-			}
-			p.expireFinished()
-			p.publishState(true)
-			for pctx.HasDisplays() {
+	// Gate both SSE subscription and expiry checks on WaitDisplays so PC uses ~0% CPU
+	// and opens 0 sockets/timers whenever no Web Display is active.
+	for {
+		if !pctx.WaitDisplays(ctx) {
+			return ctx.Err()
+		}
+
+		sessCtx, cancelSess := context.WithCancel(ctx)
+		sseDone := make(chan struct{})
+		go func() {
+			defer close(sseDone)
+			for sessCtx.Err() == nil {
+				svc, err := loadOpenCodeService()
+				if err != nil {
+					p.setConnected(false)
+					select {
+					case <-time.After(5 * time.Second):
+						continue
+					case <-sessCtx.Done():
+						return
+					}
+				}
+
+				if err := p.streamEvents(sessCtx, svc); err != nil && !errors.Is(err, context.Canceled) {
+					p.setConnected(false)
+				}
 				select {
-				case <-time.After(1 * time.Second):
-					p.expireFinished()
-				case <-ctx.Done():
+				case <-time.After(3 * time.Second):
+				case <-sessCtx.Done():
 					return
 				}
 			}
-		}
-	}()
+		}()
 
-	// Persistent SSE event subscriber to local OpenCode service (blocking read = ~0% CPU when idle).
-	for {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		svc, err := loadOpenCodeService()
-		if err != nil {
-			p.setConnected(false)
+		p.expireFinished()
+		p.publishState(true)
+
+		ticker := time.NewTicker(1 * time.Second)
+		for pctx.HasDisplays() {
 			select {
-			case <-time.After(5 * time.Second):
-				continue
+			case <-ticker.C:
+				p.expireFinished()
 			case <-ctx.Done():
+				ticker.Stop()
+				cancelSess()
+				<-sseDone
 				return ctx.Err()
 			}
 		}
+		ticker.Stop()
 
-		if err := p.streamEvents(ctx, svc); err != nil && !errors.Is(err, context.Canceled) {
-			p.setConnected(false)
-		}
-		select {
-		case <-time.After(3 * time.Second):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		cancelSess()
+		<-sseDone
+		p.setConnected(false)
 	}
 }
 
@@ -802,10 +813,9 @@ func (p *openCodePlugin) onSessionWaiting(ctx context.Context, svc *ocServiceInf
 		Level:      "warn",
 		DurationMs: 12000,
 		Click: &protocol.NotifyAction{
-			Plugin:       p.ID(),
-			Action:       "open",
-			Payload:      protocol.MustMarshal(map[string]string{"sessionId": sid, "directory": sessDir}),
-			NavigateSlot: "opencode:center",
+			Plugin:  p.ID(),
+			Action:  "open",
+			Payload: protocol.MustMarshal(map[string]string{"sessionId": sid, "directory": sessDir}),
 		},
 		Timestamp: now,
 	})
@@ -874,10 +884,9 @@ func (p *openCodePlugin) onSessionFinished(ctx context.Context, svc *ocServiceIn
 		Level:      level,
 		DurationMs: 10000,
 		Click: &protocol.NotifyAction{
-			Plugin:       p.ID(),
-			Action:       "open",
-			Payload:      protocol.MustMarshal(map[string]string{"sessionId": sid, "directory": sessDir}),
-			NavigateSlot: "opencode:center",
+			Plugin:  p.ID(),
+			Action:  "open",
+			Payload: protocol.MustMarshal(map[string]string{"sessionId": sid, "directory": sessDir}),
 		},
 		Timestamp: now,
 	})
