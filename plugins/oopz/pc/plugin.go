@@ -75,12 +75,13 @@ type oopzPlugin struct {
 	lastWSHPAt       time.Time
 	audioFileMod     time.Time
 
-	inChannel   bool
-	areaID      string
-	channelID   string
-	activeNum   int
-	memberOrder []string
-	memberSet   map[string]struct{}
+	inChannel       bool
+	areaID          string
+	channelID       string
+	activeNum       int
+	memberOrder     []string
+	memberSet       map[string]struct{}
+	pendingRemoteID string
 
 	userCache     map[string]cachedUser
 	areaNicknames map[string]map[string]string
@@ -869,6 +870,72 @@ func (p *oopzPlugin) parseLogLine(line string, connected bool) bool {
 	if idx := strings.Index(line, "PackageType.areaPersonLeave"); idx >= 0 {
 		return p.handlePersonLeaveLine(line[idx:])
 	}
+	if strings.Contains(line, "sdk.agora_io") {
+		return p.handleAgoraLine(line)
+	}
+	return false
+}
+
+func (p *oopzPlugin) handleAgoraLine(line string) bool {
+	// Example:
+	// ... || sdk.agora_io | SEVERE |  onRemoteUserEnterRoom channelId: 01KX..._a isCurrentRoom: true remoteId: 127917198
+	if idx := strings.Index(line, "onRemoteUserEnterRoom channelId:"); idx >= 0 {
+		fields := strings.Fields(line[idx:])
+		var ch, isCur, rid string
+		for i := 0; i+1 < len(fields); i++ {
+			switch fields[i] {
+			case "channelId:":
+				ch = strings.TrimSuffix(fields[i+1], "_a")
+			case "isCurrentRoom:":
+				isCur = fields[i+1]
+			case "remoteId:":
+				rid = fields[i+1]
+			}
+		}
+		if isCur == "true" && ch != "" && rid != "" {
+			p.mu.Lock()
+			if p.inChannel && p.channelID == ch {
+				p.pendingRemoteID = rid
+			}
+			p.mu.Unlock()
+		}
+		return false
+	}
+
+	// Example:
+	// ... || sdk.agora_io | SEVERE |  found by userCommonIdToUid uid:3eac2905... remoteId:127917198
+	if idx := strings.Index(line, "found by userCommonIdToUid"); idx >= 0 {
+		fields := strings.Fields(line[idx:])
+		var uid, rid string
+		for _, f := range fields {
+			if strings.HasPrefix(f, "uid:") {
+				uid = strings.TrimPrefix(f, "uid:")
+			} else if strings.HasPrefix(f, "remoteId:") {
+				rid = strings.TrimPrefix(f, "remoteId:")
+			}
+		}
+		if !isHexUID(uid) {
+			return false
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if !p.inChannel {
+			return false
+		}
+		if p.pendingRemoteID != "" && rid != "" && p.pendingRemoteID != rid {
+			return false
+		}
+		p.pendingRemoteID = ""
+		if _, exists := p.memberSet[uid]; exists {
+			return false
+		}
+		p.addMemberLocked(uid)
+		if len(p.memberOrder) > p.activeNum {
+			p.activeNum = len(p.memberOrder)
+		}
+		return true
+	}
+
 	return false
 }
 

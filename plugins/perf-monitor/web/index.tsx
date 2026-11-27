@@ -279,9 +279,14 @@ const PerfCenterView: React.FC<WidgetProps<PerfState>> = ({ state, pcConnected }
 };
 
 /** Right Rail: Compact 4-line telemetry tile */
-const PerfRightTile: React.FC<WidgetProps<PerfState>> = ({ state }) => {
+const PerfRightTile: React.FC<WidgetProps<PerfState>> = ({ state, navigate }) => {
   return (
-    <div className="sc-right-perf">
+    <button
+      type="button"
+      className="sc-right-perf"
+      onClick={() => navigate('perf-monitor:center')}
+      title="Open Performance Monitor"
+    >
       <div className="sc-rp-row">
         <span className="sc-st-lbl is-fps">FPS</span>
         <span className="sc-rp-val">
@@ -312,16 +317,21 @@ const PerfRightTile: React.FC<WidgetProps<PerfState>> = ({ state }) => {
         <span className="sc-st-lbl is-ram">RAM</span>
         <span className="sc-rp-val">{fmt1(state?.ramUsedGb)}G</span>
       </div>
-    </div>
+    </button>
   );
 };
 
 /** Optional Bottom Bar: Pure Steam Performance Ribbon */
-const PerfBottomBar: React.FC<WidgetProps<PerfState>> = ({ state }) => {
+const PerfBottomBar: React.FC<WidgetProps<PerfState>> = ({ state, navigate }) => {
   return (
-    <div className="sc-bottom-perf">
+    <button
+      type="button"
+      className="sc-bottom-perf"
+      onClick={() => navigate('perf-monitor:center')}
+      title="Open Performance Monitor"
+    >
       <SteamRibbon state={state} />
-    </div>
+    </button>
   );
 };
 
