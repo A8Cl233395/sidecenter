@@ -30,6 +30,7 @@ export const App: React.FC = () => {
   const slotMap = useMemo(() => new Map(allSlots.map((s) => [s.slotId, s])), [allSlots]);
 
   const [layout, setLayout] = useState<LayoutConfig>(() => loadLayout(allSlots, allBackgrounds));
+  const [transientCenter, setTransientCenter] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [shiftIdx, setShiftIdx] = useState(0);
   const [isWideScreen, setIsWideScreen] = useState(() =>
@@ -80,8 +81,15 @@ export const App: React.FC = () => {
   };
 
   const resetLayout = () => {
+    setTransientCenter(null);
     const def = buildDefaultLayout(allSlots, allBackgrounds);
     updateLayout(def);
+  };
+
+  const selectCenterTab = (slotId: string) => {
+    if (transientCenter && slotId === transientCenter) return;
+    setTransientCenter(null);
+    updateLayout({ ...layout, activeCenter: slotId });
   };
 
   const navigateToSlot = (target: string) => {
@@ -89,17 +97,26 @@ export const App: React.FC = () => {
       allSlots.find((s) => s.zone === 'center' && s.slotId === target) ||
       allSlots.find((s) => s.zone === 'center' && s.pluginId === target);
     if (!resolved) return;
-    setLayout((prev) => {
-      const center = prev.center.includes(resolved.slotId)
-        ? prev.center
-        : [...prev.center, resolved.slotId];
-      const next: LayoutConfig = { ...prev, center, activeCenter: resolved.slotId };
-      saveLayout(next);
-      return next;
-    });
+    if (layout.center.includes(resolved.slotId)) {
+      setTransientCenter(null);
+      setLayout((prev) => {
+        if (prev.activeCenter === resolved.slotId) return prev;
+        const next: LayoutConfig = { ...prev, activeCenter: resolved.slotId };
+        saveLayout(next);
+        return next;
+      });
+    } else {
+      // Display temporarily without enabling in layout.center; disappears on tab switch.
+      setTransientCenter(resolved.slotId);
+    }
   };
 
-  const centerSlots = layout.center
+  const activeTransient =
+    transientCenter && !layout.center.includes(transientCenter) && slotMap.has(transientCenter)
+      ? transientCenter
+      : null;
+
+  const centerSlots = (activeTransient ? [...layout.center, activeTransient] : layout.center)
     .map((id) => slotMap.get(id))
     .filter((s): s is NonNullable<typeof s> => Boolean(s));
 
@@ -110,14 +127,22 @@ export const App: React.FC = () => {
   const bottomSlot = layout.bottom ? slotMap.get(layout.bottom) : undefined;
   const activeBackgrounds = allBackgrounds.filter((b) => layout.backgrounds.includes(b.pluginId));
 
+  const activeCenterId = activeTransient ?? layout.activeCenter;
   const activeIdx = Math.max(
     0,
-    centerSlots.findIndex((s) => s.slotId === layout.activeCenter)
+    centerSlots.findIndex((s) => s.slotId === activeCenterId)
   );
 
   const isGridMode =
     centerSlots.length > 1 &&
     (layout.centerMode === 'grid' || (layout.centerMode === 'auto' && isWideScreen));
+
+  const bottomHiddenByCenter = Boolean(
+    bottomSlot &&
+      (isGridMode
+        ? centerSlots.some((s) => s.pluginId === bottomSlot.pluginId)
+        : centerSlots[activeIdx]?.pluginId === bottomSlot.pluginId)
+  );
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -175,7 +200,7 @@ export const App: React.FC = () => {
         ? Math.min(centerSlots.length - 1, activeIdx + 1)
         : Math.max(0, activeIdx - 1);
     if (nextIdx !== activeIdx) {
-      updateLayout({ ...layout, activeCenter: centerSlots[nextIdx].slotId });
+      selectCenterTab(centerSlots[nextIdx].slotId);
     }
   };
 
@@ -185,7 +210,7 @@ export const App: React.FC = () => {
       style={{ '--safe-min': `${layout.safeInset}px` } as React.CSSProperties}
     >
       <div
-        className={`sc-deck ${rightSlots.length === 0 ? 'no-right' : ''} ${!bottomSlot ? 'no-bottom' : ''} ${layout.burnInGuard ? 'is-burnin-guard' : ''}`}
+        className={`sc-deck ${rightSlots.length === 0 ? 'no-right' : ''} ${!bottomSlot ? 'no-bottom' : ''} ${bottomHiddenByCenter ? 'is-bottom-collapsed' : ''} ${layout.burnInGuard ? 'is-burnin-guard' : ''}`}
         style={
           layout.burnInGuard
             ? { transform: `translate3d(${shiftX}px, ${shiftY}px, 0)` }
@@ -208,11 +233,13 @@ export const App: React.FC = () => {
         <div className="sc-rail-tabs">
           {centerSlots.map((slot, idx) => {
             const isActive = idx === activeIdx;
+            const isTransient = slot.slotId === activeTransient;
             return (
               <button
                 key={slot.slotId}
-                className={`sc-rail-tab ${isActive ? 'is-active' : ''}`}
-                onClick={() => updateLayout({ ...layout, activeCenter: slot.slotId })}
+                className={`sc-rail-tab ${isActive ? 'is-active' : ''} ${isTransient ? 'is-transient' : ''}`}
+                onClick={() => selectCenterTab(slot.slotId)}
+                title={isTransient ? `${slot.label} (Temporary)` : slot.label}
               >
                 <span className="sc-rail-tab-code">{slot.shortCode}</span>
                 <span className="sc-rail-tab-label">{slot.label}</span>
@@ -261,7 +288,7 @@ export const App: React.FC = () => {
                   key={slot.slotId}
                   className={`sc-grid-pane ${isFocused ? 'is-focused' : ''}`}
                   onPointerDown={() => {
-                    if (!isFocused) updateLayout({ ...layout, activeCenter: slot.slotId });
+                    if (!isFocused) selectCenterTab(slot.slotId);
                   }}
                 >
                   <Comp
@@ -318,16 +345,21 @@ export const App: React.FC = () => {
         </aside>
       )}
 
-      {/* BOTTOM BAR: Persistent Dock */}
+      {/* BOTTOM BAR: Persistent Dock (slides away smoothly when its plugin is shown in center stage) */}
       {bottomSlot && (
-        <footer className="sc-bottom-bar">
-          <bottomSlot.Component
-            state={states[bottomSlot.pluginId]}
-            pcConnected={pcConnected}
-            hubConnected={hubConnected}
-            invoke={(action, payload) => invokeAction(bottomSlot.pluginId, action, payload)}
-            navigate={navigateToSlot}
-          />
+        <footer
+          className={`sc-bottom-bar ${bottomHiddenByCenter ? 'is-collapsed' : ''}`}
+          aria-hidden={bottomHiddenByCenter || undefined}
+        >
+          <div className="sc-bottom-inner">
+            <bottomSlot.Component
+              state={states[bottomSlot.pluginId]}
+              pcConnected={pcConnected}
+              hubConnected={hubConnected}
+              invoke={(action, payload) => invokeAction(bottomSlot.pluginId, action, payload)}
+              navigate={navigateToSlot}
+            />
+          </div>
         </footer>
       )}
       </div>

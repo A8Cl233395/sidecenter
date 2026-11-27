@@ -23,8 +23,8 @@ interface OopzState {
   updatedAt?: number;
 }
 
-const MicIcon: React.FC<{ muted: boolean }> = ({ muted }) => (
-  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+const MicIcon: React.FC<{ muted: boolean; size?: number }> = ({ muted, size = 22 }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
     <rect x="9" y="3" width="6" height="11" />
     <path d="M5 11v1a7 7 0 0 0 14 0v-1" />
     <line x1="12" y1="19" x2="12" y2="22" />
@@ -33,8 +33,8 @@ const MicIcon: React.FC<{ muted: boolean }> = ({ muted }) => (
   </svg>
 );
 
-const HeadphoneIcon: React.FC<{ muted: boolean }> = ({ muted }) => (
-  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+const HeadphoneIcon: React.FC<{ muted: boolean; size?: number }> = ({ muted, size = 22 }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
     <path d="M4 13v-1a8 8 0 0 1 16 0v1" />
     <rect x="3" y="13" width="4" height="7" />
     <rect x="17" y="13" width="4" height="7" />
@@ -233,6 +233,87 @@ const OopzCenterView: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, 
   );
 };
 
+/** Right Rail: Compact 64px OOPZ Status + Quick Mic/Headphone Toggle Tile */
+const OopzRightTile: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, invoke, navigate }) => {
+  const [pendingMic, setPendingMic] = useState(false);
+  const [pendingHP, setPendingHP] = useState(false);
+
+  const connected = Boolean(pcConnected && state?.connected);
+  const headphoneEnabled = state?.headphoneEnabled ?? true;
+  const micEnabled = Boolean((state?.micEnabled ?? true) && headphoneEnabled);
+  const micForbidden = Boolean(state?.micForbidden);
+  const inChannel = Boolean(connected && state?.inChannel);
+  const activeNum = Math.max(state?.activeNum ?? 0, state?.members?.length ?? 0);
+
+  const tone = !connected ? 'is-off' : inChannel ? 'is-live' : 'is-idle';
+  const statusLabel = !connected ? 'OFF' : inChannel ? `${activeNum} ON` : 'IDLE';
+
+  const toggleMic = async () => {
+    if (!connected || pendingMic) return;
+    setPendingMic(true);
+    try {
+      await invoke('set_mic', { enabled: !micEnabled });
+    } catch {
+      // ignore transient action errors
+    } finally {
+      setPendingMic(false);
+    }
+  };
+
+  const toggleHeadphone = async () => {
+    if (!connected || pendingHP) return;
+    setPendingHP(true);
+    try {
+      await invoke('set_headphone', { enabled: !headphoneEnabled });
+    } catch {
+      // ignore transient action errors
+    } finally {
+      setPendingHP(false);
+    }
+  };
+
+  return (
+    <div className={`sc-right-oopz ${tone}`}>
+      <button
+        type="button"
+        className="sc-right-oopz-head"
+        onClick={() => navigate('oopz:center')}
+        title="Open OOPZ voice view"
+      >
+        <span className="sc-right-oopz-tag">OOPZ</span>
+        <span className="sc-right-oopz-meta">
+          <span className="sc-right-oopz-count">{statusLabel}</span>
+          <span className={`sc-right-oopz-sq ${tone}`} />
+        </span>
+      </button>
+      <div className="sc-right-oopz-btns">
+        <button
+          type="button"
+          className={`sc-right-oopz-btn ${!micEnabled || micForbidden ? 'is-muted' : 'is-open'}`}
+          disabled={!connected || pendingMic}
+          onClick={toggleMic}
+          aria-label={micEnabled ? '闭麦' : '开麦'}
+          aria-pressed={!micEnabled}
+          title={micForbidden ? '频道禁言' : micEnabled ? '点击闭麦' : '点击开麦'}
+        >
+          <MicIcon muted={!micEnabled || micForbidden} size={17} />
+        </button>
+        <button
+          type="button"
+          className={`sc-right-oopz-btn ${!headphoneEnabled ? 'is-muted' : 'is-open'}`}
+          disabled={!connected || pendingHP}
+          onClick={toggleHeadphone}
+          aria-label={headphoneEnabled ? '闭听筒' : '开听筒'}
+          aria-pressed={!headphoneEnabled}
+          title={headphoneEnabled ? '点击闭听筒' : '点击开听筒'}
+        >
+          <HeadphoneIcon muted={!headphoneEnabled} size={17} />
+        </button>
+      </div>
+    </div>
+  );
+};
+
 const oopzPlugin: WebPlugin<OopzState> = {
   id: 'oopz',
   name: 'Oopz Voice',
@@ -244,6 +325,14 @@ const oopzPlugin: WebPlugin<OopzState> = {
       shortCode: 'OPZ',
       defaultEnabled: true,
       Component: OopzCenterView,
+    },
+    {
+      slotId: 'oopz:right',
+      zone: 'right',
+      label: 'OOPZ',
+      shortCode: 'OPZ',
+      defaultEnabled: true,
+      Component: OopzRightTile,
     },
   ],
 };
