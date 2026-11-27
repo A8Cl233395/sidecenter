@@ -298,7 +298,7 @@ HTTP 调试接口（可直接用 `curl` 验证）：
 ### 4. `oopz`（Oopz 语音同步与控制）
 - **双子协议接入本地 WebSocket（`ws://127.0.0.1:10274`）**（[plugin.go](plugins/oopz/pc/plugin.go)）：
   - `screen.share` 子协议：用于实时双向同步闭麦/闭听筒状态与指令，并接收屏幕共享触发的 `users_detail_updated`。
-  - `overlay.oopz` 子协议：接入 Oopz 游戏内覆盖层通道，直接获取当前语音频道全员真实昵称、本地头像路径及每人的实时说话/闭麦状态；本地 `.webp.png` 头像优先读取同目录体积小 ~10 倍的 `.webp` 源文件转为内联 `data:image/webp;base64,...` 下发，同时将学到的用户信息持久化缓存到 `%LOCALAPPDATA%\sidecenter\oopz_users.json`。
+  - `overlay.oopz` 子协议：接入 Oopz 游戏内覆盖层通道，直接获取当前语音频道全员真实昵称、本地头像路径及每人的实时说话/闭麦状态；本地 `.webp.png` 头像优先读取同目录体积小 ~10 倍的 `.webp` 源文件转为内联 `data:image/webp;base64,...` 下发。
 - **无窗口空壳自动替换 `oopz-overlay2.exe`**（[overlay_stub_windows.go](plugins/oopz/pc/overlay_stub_windows.go)、[overlay_stub/main.go](plugins/oopz/pc/overlay_stub/main.go)）：
   - Oopz 仅在开启「游戏内覆盖层」时才会通过 `overlay.oopz` 推送全员资料。插件通过 `//go:generate` + `//go:embed` 内嵌一个零窗口、零 CPU 的空壳 `oopz-overlay2.exe`（沿用官方单实例互斥锁并阻塞等待父进程 `oopz.exe` 退出）；每次连上 Oopz 本地 WebSocket 时按 SHA-256 自动校验 `%LOCALAPPDATA%\oopz\overlay\oopz-overlay2.exe`，不一致时自动备份原文件为 `.bak` 并替换，既保留完整全员数据推送又避免主屏弹出浮窗（设置 `SIDECENTER_OOPZ_KEEP_OVERLAY=1` 可关闭自动替换）。
 

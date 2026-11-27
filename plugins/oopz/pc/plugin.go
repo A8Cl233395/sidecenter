@@ -104,7 +104,6 @@ type oopzPlugin struct {
 	pendingRemoteID string
 
 	userCache       map[string]cachedUser
-	userCacheLoaded bool
 	avatarDataCache map[string]cachedAvatarData
 	areaNicknames   map[string]map[string]string
 
@@ -520,7 +519,6 @@ func (p *oopzPlugin) handleOverlayWSMessage(raw []byte) {
 		})
 	}
 
-	cacheDirty := false
 	p.mu.Lock()
 	p.overlayMembers = list
 	if len(list) > 0 && p.connected {
@@ -535,16 +533,11 @@ func (p *oopzPlugin) handleOverlayWSMessage(raw []byte) {
 			uid = p.findUIDByNameLocked(m.Name)
 		}
 		if uid != "" {
-			if p.upsertUserCacheLocked(uid, m.Name, m.Avatar) {
-				cacheDirty = true
-			}
+			p.upsertUserCacheLocked(uid, m.Name, m.Avatar)
 		}
 	}
 	p.mu.Unlock()
 
-	if cacheDirty {
-		p.saveUserCacheToDisk()
-	}
 	p.publishState(false)
 }
 
@@ -675,7 +668,6 @@ func (p *oopzPlugin) handleWSMessage(raw []byte) {
 
 	case "users_detail_updated":
 		if len(env.Users) > 0 {
-			cacheDirty := false
 			p.mu.Lock()
 			for _, u := range env.Users {
 				if u.UID == "" {
@@ -683,13 +675,9 @@ func (p *oopzPlugin) handleWSMessage(raw []byte) {
 				}
 				if p.upsertUserCacheLocked(u.UID, u.Name, u.Avatar) {
 					changed = true
-					cacheDirty = true
 				}
 			}
 			p.mu.Unlock()
-			if cacheDirty {
-				p.saveUserCacheToDisk()
-			}
 		}
 	}
 
@@ -708,79 +696,11 @@ func (p *oopzPlugin) evictOneUserCacheLocked() {
 }
 
 func (p *oopzPlugin) bootstrapLocalState() {
-	p.loadUserCacheFromDisk()
 	p.syncLogTail()
 	p.ensureSelfUID()
 	p.loadSelfProfile()
 	p.loadAreaNicknames()
 	p.syncAudioSettingFile(true)
-}
-
-func oopzUserCachePath() string {
-	base := os.Getenv("LOCALAPPDATA")
-	if base == "" {
-		base = os.TempDir()
-	}
-	return filepath.Join(base, "sidecenter", "oopz_users.json")
-}
-
-func (p *oopzPlugin) loadUserCacheFromDisk() {
-	p.mu.Lock()
-	if p.userCacheLoaded {
-		p.mu.Unlock()
-		return
-	}
-	p.userCacheLoaded = true
-	p.mu.Unlock()
-
-	b, err := os.ReadFile(oopzUserCachePath())
-	if err != nil {
-		return
-	}
-	var disk map[string]cachedUser
-	if err := json.Unmarshal(b, &disk); err != nil {
-		return
-	}
-	p.mu.Lock()
-	for uid, u := range disk {
-		if uid == "" || (u.Name == "" && u.Avatar == "") {
-			continue
-		}
-		if len(p.userCache) >= maxUserCache {
-			break
-		}
-		if _, exists := p.userCache[uid]; !exists {
-			p.userCache[uid] = u
-		}
-	}
-	p.mu.Unlock()
-}
-
-func (p *oopzPlugin) saveUserCacheToDisk() {
-	p.mu.Lock()
-	snap := make(map[string]cachedUser, len(p.userCache))
-	for uid, u := range p.userCache {
-		// Never persist huge inline data URIs; only persist URLs or local paths.
-		av := u.Avatar
-		if strings.HasPrefix(av, "data:") {
-			av = ""
-		}
-		if u.Name == "" && av == "" {
-			continue
-		}
-		snap[uid] = cachedUser{Name: u.Name, Avatar: av}
-	}
-	p.mu.Unlock()
-
-	path := oopzUserCachePath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return
-	}
-	b, err := json.Marshal(snap)
-	if err != nil {
-		return
-	}
-	_ = os.WriteFile(path, b, 0o600)
 }
 
 // resolveAvatar converts a raw avatar value (HTTPS URL, data URI, or local Windows
