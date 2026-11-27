@@ -55,16 +55,20 @@ func (a *Agent) notifyStatus(connected bool) {
 
 // Run starts all PC plugins and keeps the WebSocket connection to the Hub alive until ctx is cancelled.
 func (a *Agent) Run(ctx context.Context) error {
+	var wg sync.WaitGroup
 	for _, p := range plugin.AllPC() {
 		p := p
 		pctx := &pcPluginCtx{agent: a, pluginID: p.ID()}
 		log.Printf("[pc] starting plugin: %s", p.ID())
+		wg.Add(1)
 		go func() {
+			defer wg.Done()
 			if err := p.Start(ctx, pctx); err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("[pc] plugin %s exited with error: %v", p.ID(), err)
 			}
 		}()
 	}
+	defer waitPlugins(&wg, 1500*time.Millisecond)
 
 	backoff := time.Second
 	for {
@@ -87,6 +91,19 @@ func (a *Agent) Run(ctx context.Context) error {
 				backoff = 5 * time.Second
 			}
 		}
+	}
+}
+
+func waitPlugins(wg *sync.WaitGroup, timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		log.Printf("[pc] timed out waiting for plugins to clean up after %s", timeout)
 	}
 }
 

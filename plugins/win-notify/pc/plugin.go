@@ -46,11 +46,32 @@ type activateReq struct {
 	Arguments      string `json:"arguments,omitempty"`
 }
 
+const (
+	quietProfileUnrestricted = "Microsoft.QuietHoursProfile.Unrestricted"
+	quietProfileAlarmsOnly   = "Microsoft.QuietHoursProfile.AlarmsOnly"
+)
+
+type winNotifyState struct {
+	SuppressEnabled bool   `json:"suppressEnabled"`
+	Suppressed      bool   `json:"suppressed"`
+	RequirePresence bool   `json:"requirePresence,omitempty"`
+	LastError       string `json:"lastError,omitempty"`
+}
+
 type winNotifyPlugin struct {
 	mu     sync.Mutex
 	pctx   plugin.PCContext
 	seen   map[int64]struct{}
 	pushed map[int64]struct{}
+
+	suppressMu         sync.Mutex
+	suppressEnabled    bool
+	requirePresence    bool
+	presenceLeaseUntil time.Time
+	suppressedByUs     bool
+	savedProfile       string
+	lastPublished      winNotifyState
+	hasPublished       bool
 }
 
 func init() {
@@ -68,12 +89,19 @@ func (p *winNotifyPlugin) Start(ctx context.Context, pctx plugin.PCContext) erro
 		<-ctx.Done()
 		return ctx.Err()
 	}
+	defer p.restoreQuietHours(pctx)
 
 	for {
+		// Ensure PC toast suppression is released whenever no display is connected.
+		p.reconcileSuppress(pctx)
+
 		// Sleep with zero CPU/IO while no Web Display is connected.
 		if !pctx.WaitDisplays(ctx) {
 			return ctx.Err()
 		}
+
+		// Re-apply suppression if enabled now that a display is active.
+		p.reconcileSuppress(pctx)
 
 		// Seed existing notification IDs on wake so old Action Center items don't flood the screen.
 		lastSig := wpnDBSignature()
@@ -96,6 +124,7 @@ func (p *winNotifyPlugin) Start(ctx context.Context, pctx plugin.PCContext) erro
 				if !pctx.HasDisplays() {
 					break
 				}
+				p.checkPresenceLeaseExpiry(pctx)
 				sig := wpnDBSignature()
 				if sig == "" || sig == lastSig {
 					continue
@@ -108,6 +137,111 @@ func (p *winNotifyPlugin) Start(ctx context.Context, pctx plugin.PCContext) erro
 			}
 		}
 		ticker.Stop()
+		p.reconcileSuppress(pctx)
+	}
+}
+
+func (p *winNotifyPlugin) checkPresenceLeaseExpiry(pctx plugin.PCContext) {
+	p.suppressMu.Lock()
+	expired := p.suppressedByUs && p.requirePresence && !time.Now().Before(p.presenceLeaseUntil)
+	p.suppressMu.Unlock()
+	if expired {
+		p.reconcileSuppress(pctx)
+	}
+}
+
+// reconcileSuppress synchronizes Windows Focus Assist (Quiet Hours) with the desired suppression state.
+// It only takes over when the user's current profile is Unrestricted, and always restores the saved profile
+// when displays disconnect, suppression is disabled, or the presence lease expires.
+func (p *winNotifyPlugin) reconcileSuppress(pctx plugin.PCContext) winNotifyState {
+	p.suppressMu.Lock()
+	defer p.suppressMu.Unlock()
+
+	hasDisplays := pctx != nil && pctx.HasDisplays()
+	presenceOK := !p.requirePresence || time.Now().Before(p.presenceLeaseUntil)
+	wantSuppress := hasDisplays && p.suppressEnabled && presenceOK
+	var lastErr string
+
+	if wantSuppress && !p.suppressedByUs {
+		cur, err := getQuietHoursProfile()
+		if err != nil {
+			lastErr = err.Error()
+			if pctx != nil {
+				pctx.Logf("quiet hours query failed: %v", err)
+			}
+		} else if cur == "" || strings.EqualFold(cur, quietProfileUnrestricted) {
+			if err := setQuietHoursProfile(quietProfileAlarmsOnly); err != nil {
+				lastErr = err.Error()
+				if pctx != nil {
+					pctx.Logf("quiet hours enable failed: %v", err)
+				}
+			} else {
+				if cur == "" {
+					cur = quietProfileUnrestricted
+				}
+				p.savedProfile = cur
+				p.suppressedByUs = true
+				if pctx != nil {
+					pctx.Logf("PC toasts suppressed (Focus Assist -> AlarmsOnly, saved=%s)", p.savedProfile)
+				}
+			}
+		} else if pctx != nil {
+			// Respect the user's existing manual Focus Assist profile without overwriting it.
+			pctx.Logf("skipping Focus Assist takeover; user profile already %s", cur)
+		}
+	} else if !wantSuppress && p.suppressedByUs {
+		target := p.savedProfile
+		if target == "" {
+			target = quietProfileUnrestricted
+		}
+		if err := setQuietHoursProfile(target); err != nil {
+			lastErr = err.Error()
+			if pctx != nil {
+				pctx.Logf("quiet hours restore(%s) failed: %v", target, err)
+			}
+		} else {
+			p.suppressedByUs = false
+			p.savedProfile = ""
+			if pctx != nil {
+				pctx.Logf("PC toasts restored (Focus Assist -> %s)", target)
+			}
+		}
+	}
+
+	st := winNotifyState{
+		SuppressEnabled: p.suppressEnabled,
+		Suppressed:      p.suppressedByUs,
+		RequirePresence: p.requirePresence,
+		LastError:       lastErr,
+	}
+	if pctx != nil && (!p.hasPublished || p.lastPublished != st) {
+		p.lastPublished = st
+		p.hasPublished = true
+		pctx.PublishState(st)
+	}
+	return st
+}
+
+func (p *winNotifyPlugin) restoreQuietHours(pctx plugin.PCContext) {
+	p.suppressMu.Lock()
+	if !p.suppressedByUs {
+		p.suppressMu.Unlock()
+		return
+	}
+	target := p.savedProfile
+	if target == "" {
+		target = quietProfileUnrestricted
+	}
+	err := setQuietHoursProfile(target)
+	p.suppressedByUs = false
+	p.savedProfile = ""
+	p.suppressMu.Unlock()
+	if pctx != nil {
+		if err != nil {
+			pctx.Logf("quiet hours shutdown restore failed: %v", err)
+		} else {
+			pctx.Logf("PC toasts restored on shutdown (Focus Assist -> %s)", target)
+		}
 	}
 }
 
@@ -229,6 +363,48 @@ func (p *winNotifyPlugin) HandleAction(ctx context.Context, action string, paylo
 			return nil, err
 		}
 		return map[string]any{"ok": true, "method": method}, nil
+
+	case "set_suppress":
+		var req struct {
+			Enabled         bool  `json:"enabled"`
+			RequirePresence *bool `json:"requirePresence,omitempty"`
+		}
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, fmt.Errorf("invalid set_suppress payload: %w", err)
+		}
+		p.suppressMu.Lock()
+		p.suppressEnabled = req.Enabled
+		if req.RequirePresence != nil {
+			p.requirePresence = *req.RequirePresence
+		}
+		p.suppressMu.Unlock()
+		st := p.reconcileSuppress(p.pctx)
+		return st, nil
+
+	case "presence_heartbeat":
+		var req struct {
+			Present bool `json:"present"`
+			TTLSec  int  `json:"ttlSec,omitempty"`
+		}
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, fmt.Errorf("invalid presence_heartbeat payload: %w", err)
+		}
+		ttl := req.TTLSec
+		if ttl <= 0 {
+			ttl = 25
+		}
+		if ttl > 120 {
+			ttl = 120
+		}
+		p.suppressMu.Lock()
+		if req.Present {
+			p.presenceLeaseUntil = time.Now().Add(time.Duration(ttl) * time.Second)
+		} else {
+			p.presenceLeaseUntil = time.Time{}
+		}
+		p.suppressMu.Unlock()
+		st := p.reconcileSuppress(p.pctx)
+		return st, nil
 
 	case "test_toast":
 		var req struct {

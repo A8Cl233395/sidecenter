@@ -22,3 +22,11 @@ func activateWindowsToast(_ context.Context, _ activateReq) (string, error) {
 func sendTestWindowsToast(_ context.Context, _, _, _ string) error {
 	return errors.New("unsupported OS")
 }
+
+func getQuietHoursProfile() (string, error) {
+	return "", errors.New("unsupported OS")
+}
+
+func setQuietHoursProfile(_ string) error {
+	return errors.New("unsupported OS")
+}

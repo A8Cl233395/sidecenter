@@ -1,11 +1,18 @@
 import React, { useRef, useState } from 'react';
 import type { KeepAwakeStatus } from '../sdk/keepAwake';
-import type { CenterLayoutMode, KeepAwakeMode, LayoutConfig, ResolvedSlot } from '../sdk/types';
+import type {
+  CenterLayoutMode,
+  KeepAwakeMode,
+  LayoutConfig,
+  ResolvedBackground,
+  ResolvedSlot,
+} from '../sdk/types';
 
 interface LayoutDrawerProps {
   open: boolean;
   onClose: () => void;
   allSlots: ResolvedSlot[];
+  allBackgrounds: ResolvedBackground[];
   layout: LayoutConfig;
   keepAwakeStatus: KeepAwakeStatus;
   onChange: (next: LayoutConfig) => void;
@@ -33,6 +40,7 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
   open,
   onClose,
   allSlots,
+  allBackgrounds,
   layout,
   keepAwakeStatus,
   onChange,
@@ -46,6 +54,65 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
   const bottomAll = allSlots.filter((s) => s.zone === 'bottom');
 
   const slotMap = new Map(allSlots.map((s) => [s.slotId, s]));
+
+  const toggleBackground = (pluginId: string) => {
+    const enabled = layout.backgrounds.includes(pluginId);
+    const nextBackgrounds = enabled
+      ? layout.backgrounds.filter((id) => id !== pluginId)
+      : [...layout.backgrounds, pluginId];
+    onChange({ ...layout, backgrounds: nextBackgrounds });
+  };
+
+  const hidePluginForeground = (pluginId: string) => {
+    const pluginSlotIds = new Set(
+      allSlots.filter((s) => s.pluginId === pluginId).map((s) => s.slotId)
+    );
+    const nextCenter = layout.center.filter((id) => !pluginSlotIds.has(id));
+    const nextRight = layout.right.filter((id) => !pluginSlotIds.has(id));
+    const nextBottom = pluginSlotIds.has(layout.bottom) ? '' : layout.bottom;
+    const nextActiveCenter = nextCenter.includes(layout.activeCenter)
+      ? layout.activeCenter
+      : nextCenter[0] || '';
+    onChange({
+      ...layout,
+      center: nextCenter,
+      right: nextRight,
+      bottom: nextBottom,
+      activeCenter: nextActiveCenter,
+    });
+  };
+
+  const stopPluginCompletely = (pluginId: string) => {
+    const pluginSlotIds = new Set(
+      allSlots.filter((s) => s.pluginId === pluginId).map((s) => s.slotId)
+    );
+    const nextCenter = layout.center.filter((id) => !pluginSlotIds.has(id));
+    const nextRight = layout.right.filter((id) => !pluginSlotIds.has(id));
+    const nextBottom = pluginSlotIds.has(layout.bottom) ? '' : layout.bottom;
+    const nextActiveCenter = nextCenter.includes(layout.activeCenter)
+      ? layout.activeCenter
+      : nextCenter[0] || '';
+    const nextBackgrounds = layout.backgrounds.filter((id) => id !== pluginId);
+    onChange({
+      ...layout,
+      center: nextCenter,
+      right: nextRight,
+      bottom: nextBottom,
+      activeCenter: nextActiveCenter,
+      backgrounds: nextBackgrounds,
+    });
+  };
+
+  const countVisibleSlotsForPlugin = (pluginId: string): number => {
+    let count = 0;
+    for (const s of allSlots) {
+      if (s.pluginId !== pluginId) continue;
+      if (s.zone === 'center' && layout.center.includes(s.slotId)) count++;
+      else if (s.zone === 'right' && layout.right.includes(s.slotId)) count++;
+      else if (s.zone === 'bottom' && layout.bottom === s.slotId) count++;
+    }
+    return count;
+  };
 
   const toggleInZone = (zone: SortableZone, slotId: string) => {
     const cur = layout[zone];
@@ -370,6 +437,62 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
             </div>
           </div>
         </section>
+
+        {/* BACKGROUND SERVICES */}
+        {allBackgrounds.length > 0 && (
+          <section className="sc-drawer-sec">
+            <div className="sc-drawer-sec-title">BACKGROUND SERVICES</div>
+            {allBackgrounds.map((bg) => {
+              const bgOn = layout.backgrounds.includes(bg.pluginId);
+              const visibleUiCount = countVisibleSlotsForPlugin(bg.pluginId);
+              const statusText = bgOn
+                ? visibleUiCount > 0
+                  ? `BG ON · UI VISIBLE (${visibleUiCount})`
+                  : 'BG ON · UI HIDDEN (HEADLESS)'
+                : visibleUiCount > 0
+                  ? `BG OFF · UI ONLY (${visibleUiCount})`
+                  : 'STOPPED (BG + UI OFF)';
+              return (
+                <div
+                  key={bg.pluginId}
+                  className={`sc-drawer-row is-clickable ${bgOn ? 'is-on' : ''}`}
+                  onClick={() => toggleBackground(bg.pluginId)}
+                >
+                  <span className={`sc-drawer-toggle ${bgOn ? 'is-on' : ''}`}>
+                    {bgOn ? 'ON' : 'OFF'}
+                  </span>
+                  <div className="sc-drawer-row-meta">
+                    <span className="sc-drawer-row-label">{bg.label}</span>
+                    <span className="sc-drawer-row-sub">
+                      {statusText}
+                      {bg.description ? ` · ${bg.description}` : ''}
+                    </span>
+                  </div>
+                  <div className="sc-drawer-seg" onClick={(e) => e.stopPropagation()}>
+                    {visibleUiCount > 0 && (
+                      <button
+                        type="button"
+                        title="Hide foreground UI slots while keeping background service running"
+                        onClick={() => hidePluginForeground(bg.pluginId)}
+                      >
+                        HIDE UI
+                      </button>
+                    )}
+                    {(bgOn || visibleUiCount > 0) && (
+                      <button
+                        type="button"
+                        title="Stop background service and hide all foreground UI slots"
+                        onClick={() => stopPluginCompletely(bg.pluginId)}
+                      >
+                        STOP ALL
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+        )}
 
         {/* CENTER STAGE */}
         {renderSortableSection('CENTER STAGE (LEFT RAIL TABS)', 'center', centerSplit)}

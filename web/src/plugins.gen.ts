@@ -6,6 +6,7 @@ import plugin_1 from "../../plugins/media-smtc/web/index.tsx";
 import plugin_2 from "../../plugins/opencode/web/index.tsx";
 import plugin_3 from "../../plugins/perf-monitor/web/index.tsx";
 import plugin_4 from "../../plugins/instant-replay/web/index.tsx";
+import plugin_5 from "../../plugins/win-notify/web/index.tsx";
 
 export const registeredPlugins: WebPlugin<any>[] = [
   plugin_0,
@@ -13,4 +14,5 @@ export const registeredPlugins: WebPlugin<any>[] = [
   plugin_2,
   plugin_3,
   plugin_4,
+  plugin_5,
 ];

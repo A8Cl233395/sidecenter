@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"sidecenter/internal/pc"
 )
@@ -42,15 +43,23 @@ func main() {
 		return
 	}
 
+	agentDone := make(chan struct{})
 	webURL := deriveWebURL(*hubURL, *token)
-	runWithTray(ctx, stop, webURL, logPath, func(setStatus func(bool)) {
+	runWithTray(ctx, stop, agentDone, webURL, logPath, func(setStatus func(bool)) {
 		agent.SetStatusCallback(setStatus)
 		go func() {
+			defer close(agentDone)
 			if err := agent.Run(ctx); err != nil && err != context.Canceled {
 				log.Printf("[pc] agent stopped: %v", err)
 			}
 		}()
 	})
+	stop()
+	select {
+	case <-agentDone:
+	case <-time.After(2 * time.Second):
+		log.Printf("[pc] timed out waiting for agent shutdown")
+	}
 	log.Printf("[pc] SideCenter PC Agent exited cleanly")
 }
 

@@ -55,6 +55,7 @@ var (
 	procCoUninitialize   = modOle32.NewProc("CoUninitialize")
 	procCoCreateInstance = modOle32.NewProc("CoCreateInstance")
 	procCLSIDFromString  = modOle32.NewProc("CLSIDFromString")
+	procCoTaskMemFree    = modOle32.NewProc("CoTaskMemFree")
 )
 
 const (
@@ -98,6 +99,22 @@ var (
 		Data2: 0x7F97,
 		Data3: 0x4756,
 		Data4: [8]byte{0xBA, 0x1D, 0x9D, 0xEC, 0xDE, 0x89, 0x4A, 0x3D},
+	}
+
+	// CLSID_QuietHoursSettings = {F53321FA-34F8-4B7F-B9A3-361877CB94CF}
+	clsidQuietHoursSettings = windows.GUID{
+		Data1: 0xF53321FA,
+		Data2: 0x34F8,
+		Data3: 0x4B7F,
+		Data4: [8]byte{0xB9, 0xA3, 0x36, 0x18, 0x77, 0xCB, 0x94, 0xCF},
+	}
+
+	// IID_IQuietHoursSettings = {6BFF4732-81EC-4FFB-AE67-B6C1BC29631F}
+	iidQuietHoursSettings = windows.GUID{
+		Data1: 0x6BFF4732,
+		Data2: 0x81EC,
+		Data3: 0x4FFB,
+		Data4: [8]byte{0xAE, 0x67, 0xB6, 0xC1, 0xBC, 0x29, 0x63, 0x1F},
 	}
 
 	displayNameMu    sync.Mutex
@@ -681,4 +698,61 @@ func bringWindowToFrontWin(hwnd uintptr) {
 
 	procBringWindowToTop.Call(hwnd)
 	procSetForegroundWindow.Call(hwnd)
+}
+
+func withQuietHoursCOM(fn func(obj uintptr, vtbl *[8]uintptr) error) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	hrInit, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded)
+	if hrInit == 0 || hrInit == 1 { // S_OK or S_FALSE
+		defer procCoUninitialize.Call()
+	}
+
+	var obj uintptr
+	hr, _, _ := procCoCreateInstance.Call(
+		uintptr(unsafe.Pointer(&clsidQuietHoursSettings)),
+		0,
+		clsctxLocalServer,
+		uintptr(unsafe.Pointer(&iidQuietHoursSettings)),
+		uintptr(unsafe.Pointer(&obj)),
+	)
+	if int32(hr) < 0 || obj == 0 {
+		return fmt.Errorf("CoCreateInstance(QuietHoursSettings) failed: 0x%08x", uint32(hr))
+	}
+	vtbl := *(**[8]uintptr)(unsafe.Pointer(obj))
+	defer syscall.SyscallN(vtbl[2], obj) // IUnknown::Release
+	return fn(obj, vtbl)
+}
+
+func getQuietHoursProfile() (string, error) {
+	var profile string
+	err := withQuietHoursCOM(func(obj uintptr, vtbl *[8]uintptr) error {
+		var ptr *uint16
+		hr, _, _ := syscall.SyscallN(vtbl[3], obj, uintptr(unsafe.Pointer(&ptr))) // get_UserSelectedProfile
+		if int32(hr) < 0 {
+			return fmt.Errorf("get_UserSelectedProfile failed: 0x%08x", uint32(hr))
+		}
+		if ptr == nil {
+			return nil
+		}
+		defer procCoTaskMemFree.Call(uintptr(unsafe.Pointer(ptr)))
+		profile = windows.UTF16PtrToString(ptr)
+		return nil
+	})
+	return profile, err
+}
+
+func setQuietHoursProfile(profile string) error {
+	p, err := windows.UTF16PtrFromString(profile)
+	if err != nil {
+		return err
+	}
+	return withQuietHoursCOM(func(obj uintptr, vtbl *[8]uintptr) error {
+		hr, _, _ := syscall.SyscallN(vtbl[4], obj, uintptr(unsafe.Pointer(p))) // put_UserSelectedProfile
+		if int32(hr) < 0 {
+			return fmt.Errorf("put_UserSelectedProfile(%s) failed: 0x%08x", profile, uint32(hr))
+		}
+		return nil
+	})
 }

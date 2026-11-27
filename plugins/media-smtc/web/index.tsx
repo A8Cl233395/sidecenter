@@ -193,7 +193,8 @@ const MediaCenterView: React.FC<WidgetProps<MediaState>> = ({ state, invoke, pcC
 /** Bottom Bar: Glanceable Song Title + Live Lyric + Instant Transport */
 const MediaBottomBar: React.FC<WidgetProps<MediaState>> = ({ state, invoke, navigate, pcConnected }) => {
   const [busy, setBusy] = useState(false);
-  const { isPlaying, progressPct, activeLine } = useLiveMedia(state);
+  const { duration, isPlaying, progressPct, activeLine } = useLiveMedia(state);
+  const showProgress = Boolean(state?.hasSession) && duration > 0 && progressPct > 0;
 
   const send = async (action: string) => {
     setBusy(true);
@@ -208,9 +209,11 @@ const MediaBottomBar: React.FC<WidgetProps<MediaState>> = ({ state, invoke, navi
 
   return (
     <div className="sc-bottom-media">
-      <div className="sc-bottom-progress">
-        <div className="sc-bottom-progress-fill" style={{ width: `${progressPct}%` }} />
-      </div>
+      {showProgress && (
+        <div className="sc-bottom-progress">
+          <div className="sc-bottom-progress-fill" style={{ width: `${progressPct}%` }} />
+        </div>
+      )}
 
       <div className="sc-bottom-media-inner">
         <div

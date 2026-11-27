@@ -1,4 +1,4 @@
-import type { LayoutConfig, ResolvedSlot, WebPlugin } from './types';
+import type { LayoutConfig, ResolvedBackground, ResolvedSlot, WebPlugin } from './types';
 
 const STORAGE_KEY = 'sidecenter_layout_v1';
 
@@ -21,10 +21,30 @@ export function resolveAllSlots(plugins: WebPlugin<any>[]): ResolvedSlot[] {
   return out;
 }
 
-export function buildDefaultLayout(slots: ResolvedSlot[]): LayoutConfig {
+export function resolveAllBackgrounds(plugins: WebPlugin<any>[]): ResolvedBackground[] {
+  const out: ResolvedBackground[] = [];
+  for (const p of plugins) {
+    if (!p.background) continue;
+    out.push({
+      pluginId: p.id,
+      pluginName: p.name,
+      label: p.background.label || p.name.toUpperCase(),
+      description: p.background.description || '',
+      defaultEnabled: p.background.defaultEnabled !== false,
+      Component: p.background.Component,
+    });
+  }
+  return out;
+}
+
+export function buildDefaultLayout(
+  slots: ResolvedSlot[],
+  backgrounds: ResolvedBackground[] = []
+): LayoutConfig {
   const center = slots.filter((s) => s.zone === 'center' && s.defaultEnabled).map((s) => s.slotId);
   const right = slots.filter((s) => s.zone === 'right' && s.defaultEnabled).map((s) => s.slotId);
   const bottomSlot = slots.find((s) => s.zone === 'bottom' && s.defaultEnabled);
+  const enabledBackgrounds = backgrounds.filter((b) => b.defaultEnabled).map((b) => b.pluginId);
   return {
     center,
     right,
@@ -35,15 +55,21 @@ export function buildDefaultLayout(slots: ResolvedSlot[]): LayoutConfig {
     safeInset: 0,
     keepAwake: 'off',
     centerMode: 'auto',
+    backgrounds: enabledBackgrounds,
     knownSlots: slots.map((s) => s.slotId),
+    knownBackgrounds: backgrounds.map((b) => b.pluginId),
   };
 }
 
-export function loadLayout(slots: ResolvedSlot[]): LayoutConfig {
-  const fallback = buildDefaultLayout(slots);
+export function loadLayout(
+  slots: ResolvedSlot[],
+  backgrounds: ResolvedBackground[] = []
+): LayoutConfig {
+  const fallback = buildDefaultLayout(slots, backgrounds);
   const validCenter = new Set(slots.filter((s) => s.zone === 'center').map((s) => s.slotId));
   const validRight = new Set(slots.filter((s) => s.zone === 'right').map((s) => s.slotId));
   const validBottom = new Set(slots.filter((s) => s.zone === 'bottom').map((s) => s.slotId));
+  const validBackgrounds = new Set(backgrounds.map((b) => b.pluginId));
 
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -51,6 +77,9 @@ export function loadLayout(slots: ResolvedSlot[]): LayoutConfig {
     const parsed = JSON.parse(raw) as Partial<LayoutConfig>;
 
     const prevKnown = new Set(Array.isArray(parsed.knownSlots) ? parsed.knownSlots : []);
+    const prevKnownBackgrounds = new Set(
+      Array.isArray(parsed.knownBackgrounds) ? parsed.knownBackgrounds : []
+    );
 
     let center = Array.isArray(parsed.center)
       ? parsed.center.filter((id) => validCenter.has(id))
@@ -58,6 +87,9 @@ export function loadLayout(slots: ResolvedSlot[]): LayoutConfig {
     let right = Array.isArray(parsed.right)
       ? parsed.right.filter((id) => validRight.has(id))
       : fallback.right;
+    let enabledBackgrounds = Array.isArray(parsed.backgrounds)
+      ? parsed.backgrounds.filter((id) => validBackgrounds.has(id))
+      : fallback.backgrounds;
 
     // Auto-enable newly installed defaultEnabled slots that weren't known before.
     for (const s of slots) {
@@ -66,6 +98,14 @@ export function loadLayout(slots: ResolvedSlot[]): LayoutConfig {
         center = [...center, s.slotId];
       } else if (s.zone === 'right' && !right.includes(s.slotId)) {
         right = [...right, s.slotId];
+      }
+    }
+
+    // Auto-enable newly installed defaultEnabled background services that weren't known before.
+    for (const b of backgrounds) {
+      if (!b.defaultEnabled || prevKnownBackgrounds.has(b.pluginId)) continue;
+      if (!enabledBackgrounds.includes(b.pluginId)) {
+        enabledBackgrounds = [...enabledBackgrounds, b.pluginId];
       }
     }
 
@@ -99,7 +139,9 @@ export function loadLayout(slots: ResolvedSlot[]): LayoutConfig {
       safeInset,
       keepAwake,
       centerMode,
+      backgrounds: enabledBackgrounds,
       knownSlots: slots.map((s) => s.slotId),
+      knownBackgrounds: backgrounds.map((b) => b.pluginId),
     };
   } catch {
     return fallback;

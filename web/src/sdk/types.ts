@@ -25,10 +25,32 @@ export interface SlotRegistration<TState = unknown> {
   Component: React.FC<WidgetProps<TState>>;
 }
 
+export interface BackgroundRegistration<TState = unknown> {
+  /** Short uppercase label shown in the Background Services section */
+  label?: string;
+  /** Short description shown in the Layout Editor */
+  description?: string;
+  /** Whether enabled by default before user customization (defaults to true) */
+  defaultEnabled?: boolean;
+  /** Headless (or overlay) component mounted outside .sc-deck while enabled */
+  Component: React.FC<WidgetProps<TState>>;
+}
+
 export interface WebPlugin<TState = unknown> {
   id: string;
   name: string;
   slots: SlotRegistration<TState>[];
+  /** Optional background service that can keep running even when all UI slots are hidden */
+  background?: BackgroundRegistration<TState>;
+}
+
+export interface ResolvedBackground {
+  pluginId: string;
+  pluginName: string;
+  label: string;
+  description: string;
+  defaultEnabled: boolean;
+  Component: React.FC<WidgetProps<any>>;
 }
 
 export interface ResolvedSlot {
@@ -86,6 +108,10 @@ export interface LayoutConfig {
   keepAwake: KeepAwakeMode;
   /** Center stage layout: auto (grid on wide screens, single on phones), single, or grid */
   centerMode: CenterLayoutMode;
+  /** Enabled background service pluginIds */
+  backgrounds: string[];
   /** Tracks previously seen slotIds so newly added plugins auto-appear once */
   knownSlots?: string[];
+  /** Tracks previously seen background pluginIds so newly added defaultEnabled backgrounds auto-enable once */
+  knownBackgrounds?: string[];
 }

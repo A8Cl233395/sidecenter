@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -46,9 +47,11 @@ var (
 )
 
 const (
-	wmNull           = 0x0000
-	wmDestroy        = 0x0002
-	wmCommand        = 0x0111
+	wmNull            = 0x0000
+	wmDestroy         = 0x0002
+	wmQueryEndSession = 0x0011
+	wmEndSession      = 0x0016
+	wmCommand         = 0x0111
 	wmUser           = 0x0400
 	wmTrayCallback   = wmUser + 1
 	wmUpdateStatus   = wmUser + 2
@@ -130,6 +133,7 @@ type trayController struct {
 	webURL      string
 	logPath     string
 	cancel      context.CancelFunc
+	agentDone   <-chan struct{}
 	iconOnline  windows.Handle
 	iconOffline windows.Handle
 	msgTaskbar  uint32
@@ -137,7 +141,7 @@ type trayController struct {
 
 var activeTray *trayController
 
-func runWithTray(ctx context.Context, cancel context.CancelFunc, webURL, logPath string, onReady func(setStatus func(bool))) {
+func runWithTray(ctx context.Context, cancel context.CancelFunc, agentDone <-chan struct{}, webURL, logPath string, onReady func(setStatus func(bool))) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -145,6 +149,7 @@ func runWithTray(ctx context.Context, cancel context.CancelFunc, webURL, logPath
 		webURL:      webURL,
 		logPath:     logPath,
 		cancel:      cancel,
+		agentDone:   agentDone,
 		iconOnline:  createStatusIcon(color.RGBA{R: 63, G: 185, B: 80, A: 255}),
 		iconOffline: createStatusIcon(color.RGBA{R: 204, G: 167, B: 0, A: 255}),
 	}
@@ -256,11 +261,30 @@ func trayWndProc(hwnd windows.Handle, msg uint32, wParam, lParam uintptr) uintpt
 			}
 		}
 		return 0
+	case wmQueryEndSession:
+		// Allow Windows shutdown/logoff to proceed; actual cleanup runs in WM_ENDSESSION.
+		return 1
+	case wmEndSession:
+		if wParam != 0 && t != nil {
+			log.Printf("[tray] Windows session ending, restoring plugin state...")
+			t.cancel()
+			if t.agentDone != nil {
+				select {
+				case <-t.agentDone:
+				case <-time.After(1500 * time.Millisecond):
+					log.Printf("[tray] timed out waiting for plugin cleanup during WM_ENDSESSION")
+				}
+			}
+			t.deleteIcon()
+			procDestroyWindow.Call(uintptr(hwnd))
+		}
+		return 0
 	case wmQuitApp:
 		procDestroyWindow.Call(uintptr(hwnd))
 		return 0
 	case wmDestroy:
 		if t != nil {
+			t.cancel()
 			t.deleteIcon()
 		}
 		procPostQuitMessage.Call(0)

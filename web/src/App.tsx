@@ -4,7 +4,7 @@ import { NotifyStack } from './components/NotifyStack';
 import { registeredPlugins } from './plugins.gen';
 import { useSideCenter } from './sdk/client';
 import { useKeepAwake } from './sdk/keepAwake';
-import { buildDefaultLayout, loadLayout, resolveAllSlots, saveLayout } from './sdk/layout';
+import { buildDefaultLayout, loadLayout, resolveAllBackgrounds, resolveAllSlots, saveLayout } from './sdk/layout';
 import type { LayoutConfig } from './sdk/types';
 
 const PIXEL_SHIFT_PATH: ReadonlyArray<readonly [number, number]> = [
@@ -26,9 +26,10 @@ export const App: React.FC = () => {
   const { hubConnected, pcConnected, states, notifications, dismissNotification, invokeAction } = useSideCenter();
 
   const allSlots = useMemo(() => resolveAllSlots(registeredPlugins), []);
+  const allBackgrounds = useMemo(() => resolveAllBackgrounds(registeredPlugins), []);
   const slotMap = useMemo(() => new Map(allSlots.map((s) => [s.slotId, s])), [allSlots]);
 
-  const [layout, setLayout] = useState<LayoutConfig>(() => loadLayout(allSlots));
+  const [layout, setLayout] = useState<LayoutConfig>(() => loadLayout(allSlots, allBackgrounds));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [shiftIdx, setShiftIdx] = useState(0);
   const [isWideScreen, setIsWideScreen] = useState(() =>
@@ -79,7 +80,7 @@ export const App: React.FC = () => {
   };
 
   const resetLayout = () => {
-    const def = buildDefaultLayout(allSlots);
+    const def = buildDefaultLayout(allSlots, allBackgrounds);
     updateLayout(def);
   };
 
@@ -107,6 +108,7 @@ export const App: React.FC = () => {
     .filter((s): s is NonNullable<typeof s> => Boolean(s));
 
   const bottomSlot = layout.bottom ? slotMap.get(layout.bottom) : undefined;
+  const activeBackgrounds = allBackgrounds.filter((b) => layout.backgrounds.includes(b.pluginId));
 
   const activeIdx = Math.max(
     0,
@@ -330,6 +332,21 @@ export const App: React.FC = () => {
       )}
       </div>
 
+      {/* BACKGROUND PLUGINS (mounted outside .sc-deck so fixed overlays ignore burnInGuard transform) */}
+      {activeBackgrounds.map((bg) => {
+        const Comp = bg.Component;
+        return (
+          <Comp
+            key={bg.pluginId}
+            state={states[bg.pluginId]}
+            pcConnected={pcConnected}
+            hubConnected={hubConnected}
+            invoke={(action, payload) => invokeAction(bg.pluginId, action, payload)}
+            navigate={navigateToSlot}
+          />
+        );
+      })}
+
       {/* SLIDING NOTIFICATION POPUP STACK */}
       <NotifyStack
         items={notifications}
@@ -343,6 +360,7 @@ export const App: React.FC = () => {
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         allSlots={allSlots}
+        allBackgrounds={allBackgrounds}
         layout={layout}
         keepAwakeStatus={keepAwakeStatus}
         onChange={updateLayout}
