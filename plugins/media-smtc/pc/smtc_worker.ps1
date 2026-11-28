@@ -72,11 +72,24 @@ function Get-MediaSnapshot {
     $album = if ($props) { [string]$props.AlbumTitle } else { "" }
     $status = if ($playback) { $playback.PlaybackStatus.ToString() } else { "Unknown" }
 
+    $rate = 1.0
+    if ($playback -and $null -ne $playback.PlaybackRate -and [double]$playback.PlaybackRate -gt 0) {
+        $rate = [double]$playback.PlaybackRate
+    }
+
     $posSec = 0.0
     $durSec = 0.0
+    $posUpdatedAt = [int64]0
     if ($timeline) {
         $posSec = [Math]::Max(0, $timeline.Position.TotalSeconds)
         $durSec = [Math]::Max(0, $timeline.EndTime.TotalSeconds)
+        if ($durSec -gt 0 -and $posSec -gt $durSec) {
+            $posSec = $durSec
+        }
+        $lastUpdated = $timeline.LastUpdatedTime
+        if ($null -ne $lastUpdated -and $lastUpdated.Year -gt 1970) {
+            $posUpdatedAt = $lastUpdated.ToUnixTimeMilliseconds()
+        }
     }
 
     $thumbKey = "$artist|$title|$album"
@@ -86,15 +99,17 @@ function Get-MediaSnapshot {
     }
 
     return @{
-        hasSession  = $true
-        title       = $title
-        artist      = $artist
-        album       = $album
-        appId       = [string]$session.SourceAppUserModelId
-        status      = $status
-        positionSec = [Math]::Round($posSec, 2)
-        durationSec = [Math]::Round($durSec, 2)
-        thumbnail   = $script:lastThumbData
+        hasSession        = $true
+        title             = $title
+        artist            = $artist
+        album             = $album
+        appId             = [string]$session.SourceAppUserModelId
+        status            = $status
+        positionSec       = [Math]::Round($posSec, 2)
+        positionUpdatedAt = $posUpdatedAt
+        durationSec       = [Math]::Round($durSec, 2)
+        playbackRate      = [Math]::Round($rate, 2)
+        thumbnail         = $script:lastThumbData
     }
 }
 

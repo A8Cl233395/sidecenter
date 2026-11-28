@@ -30,10 +30,12 @@ type MediaState struct {
 	Album       string  `json:"album"`
 	AppID       string  `json:"appId"`
 	Status      string  `json:"status"`
-	PositionSec float64 `json:"positionSec"`
-	DurationSec float64 `json:"durationSec"`
-	Thumbnail   string  `json:"thumbnail,omitempty"`
-	UpdatedAt   int64   `json:"updatedAt"`
+	PositionSec       float64 `json:"positionSec"`
+	PositionUpdatedAt int64   `json:"positionUpdatedAt,omitempty"`
+	DurationSec       float64 `json:"durationSec"`
+	PlaybackRate      float64 `json:"playbackRate,omitempty"`
+	Thumbnail         string  `json:"thumbnail,omitempty"`
+	UpdatedAt         int64   `json:"updatedAt"`
 }
 
 type smtcPlugin struct {
@@ -142,24 +144,25 @@ func (p *smtcPlugin) pollAndPublish(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	// Only publish when the raw SMTC snapshot changes (track/status/seek/rate/display wake).
+	// Web Display extrapolates live playback position locally from (positionSec, updatedAt, playbackRate).
+	if line == p.lastRaw {
+		return
+	}
 	var st MediaState
 	if err := json.Unmarshal([]byte(line), &st); err != nil {
 		return
 	}
-	p.enrichState(&st)
-	// Deduplicate identical idle/paused snapshots to keep traffic minimal.
-	if line == p.lastRaw && st.Status != "Playing" {
-		return
-	}
 	p.lastRaw = line
+	p.enrichState(&st)
 	st.UpdatedAt = time.Now().UnixMilli()
 	if p.pcCtx != nil {
 		p.pcCtx.PublishState(st)
 	}
 }
 
-// enrichState fills in missing Album, CoverURL, SongID, Duration, and Playback Position
-// for NetEase Cloud Music 3.x by reading its local SQLite webdb.dat in pure Go.
+// enrichState extrapolates SMTC timeline position to "now" and fills in missing
+// Album, CoverURL, SongID, Duration, and Playback Position for NetEase Cloud Music 3.x.
 func (p *smtcPlugin) enrichState(st *MediaState) {
 	now := time.Now()
 	if !st.HasSession {
@@ -168,8 +171,27 @@ func (p *smtcPlugin) enrichState(st *MediaState) {
 		p.estPosSec = 0
 		p.lastTickTime = time.Time{}
 		p.lastPlayState = ""
+		st.PositionUpdatedAt = 0
 		return
 	}
+
+	rate := st.PlaybackRate
+	if rate <= 0 {
+		rate = 1
+		st.PlaybackRate = 1
+	}
+
+	// Extrapolate SMTC anchor position to current time when playing.
+	if st.Status == "Playing" && st.PositionUpdatedAt > 0 && (st.DurationSec > 0 || st.PositionSec > 0) {
+		elapsed := float64(now.UnixMilli()-st.PositionUpdatedAt) / 1000.0
+		if elapsed > 0 {
+			st.PositionSec += elapsed * rate
+			if st.DurationSec > 0 && st.PositionSec > st.DurationSec {
+				st.PositionSec = st.DurationSec
+			}
+		}
+	}
+	st.PositionUpdatedAt = 0
 
 	if !isNeteaseApp(st.AppID) {
 		st.Source = "smtc"
@@ -217,10 +239,10 @@ func (p *smtcPlugin) enrichState(st *MediaState) {
 
 	// If SMTC reports 0 position (NetEase 3.x quirk), drive position via local Playing/Paused clock.
 	if st.PositionSec <= 0 && st.DurationSec > 0 {
-		if !p.lastTickTime.IsZero() && p.lastPlayState == "Playing" && st.Status == "Playing" {
+		if !p.lastTickTime.IsZero() && p.lastPlayState == "Playing" {
 			dt := now.Sub(p.lastTickTime).Seconds()
-			if dt > 0 && dt < 5 {
-				p.estPosSec += dt
+			if dt > 0 {
+				p.estPosSec += dt * rate
 				if p.estPosSec > st.DurationSec {
 					p.estPosSec = st.DurationSec
 				}

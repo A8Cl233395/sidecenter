@@ -16,6 +16,7 @@ interface MediaState {
   status?: string;
   positionSec?: number;
   durationSec?: number;
+  playbackRate?: number;
   thumbnail?: string;
   updatedAt?: number;
   lyrics?: LyricLine[];
@@ -33,18 +34,25 @@ function useLiveMedia(state: MediaState | undefined) {
   const [livePos, setLivePos] = useState<number>(state?.positionSec ?? 0);
   const isPlaying = state?.status === 'Playing';
   const duration = state?.durationSec ?? 0;
+  const rate = state?.playbackRate && state.playbackRate > 0 ? state.playbackRate : 1;
 
   useEffect(() => {
-    setLivePos(state?.positionSec ?? 0);
-  }, [state?.positionSec, state?.updatedAt]);
-
-  useEffect(() => {
+    const rawPos = state?.positionSec ?? 0;
+    const ageSec =
+      isPlaying && state?.updatedAt ? Math.max(0, (Date.now() - state.updatedAt) / 1000) : 0;
+    const basePos =
+      duration > 0 ? Math.min(duration, rawPos + ageSec * rate) : rawPos + ageSec * rate;
+    setLivePos(basePos);
     if (!isPlaying) return;
+
+    const anchorMs = performance.now();
     const id = window.setInterval(() => {
-      setLivePos((p) => (duration > 0 ? Math.min(duration, p + 0.25) : p + 0.25));
+      const elapsedSec = (performance.now() - anchorMs) / 1000;
+      const next = basePos + elapsedSec * rate;
+      setLivePos(duration > 0 ? Math.min(duration, next) : next);
     }, 250);
     return () => window.clearInterval(id);
-  }, [isPlaying, duration]);
+  }, [state?.positionSec, state?.updatedAt, isPlaying, duration, rate]);
 
   const activeIndex = useMemo(() => {
     const lines = state?.lyrics ?? [];

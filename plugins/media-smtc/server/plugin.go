@@ -31,9 +31,10 @@ type EnrichedMediaState struct {
 	Album       string      `json:"album"`
 	AppID       string      `json:"appId"`
 	Status      string      `json:"status"`
-	PositionSec float64     `json:"positionSec"`
-	DurationSec float64     `json:"durationSec"`
-	Thumbnail   string      `json:"thumbnail,omitempty"`
+	PositionSec  float64     `json:"positionSec"`
+	DurationSec  float64     `json:"durationSec"`
+	PlaybackRate float64     `json:"playbackRate,omitempty"`
+	Thumbnail    string      `json:"thumbnail,omitempty"`
 	UpdatedAt   int64       `json:"updatedAt"`
 	Lyrics      []LyricLine `json:"lyrics,omitempty"`
 	PlainLyrics string      `json:"plainLyrics,omitempty"`
@@ -253,7 +254,7 @@ func (p *mediaServerPlugin) queryLRCLIB(artist, title string) lyricEntry {
 	return lyricEntry{status: "none"}
 }
 
-var lrcTagRe = regexp.MustCompile(`\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]`)
+var lrcTagRe = regexp.MustCompile(`\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]`)
 
 func parseLRC(raw string) []LyricLine {
 	if strings.TrimSpace(raw) == "" {
