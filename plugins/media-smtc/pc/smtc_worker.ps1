@@ -21,34 +21,55 @@ function Await-WinRT($WinRtTask, $ResultType) {
 
 [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime] | Out-Null
 [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType = WindowsRuntime] | Out-Null
-[Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType = WindowsRuntime] | Out-Null
+[Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime] | Out-Null
+[Windows.Storage.Streams.IInputStream, Windows.Storage.Streams, ContentType = WindowsRuntime] | Out-Null
+[Windows.Storage.Streams.IContentTypeProvider, Windows.Storage.Streams, ContentType = WindowsRuntime] | Out-Null
+
+$asStreamForRead = ([System.IO.WindowsRuntimeStreamExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsStreamForRead' -and
+    $_.GetParameters().Count -eq 1 -and
+    $_.GetParameters()[0].ParameterType.Name -eq 'IInputStream'
+})[0]
+$contentTypeProp = [Windows.Storage.Streams.IContentTypeProvider, Windows.Storage.Streams, ContentType = WindowsRuntime].GetProperty('ContentType')
+$disposeMethod = [System.IDisposable].GetMethod('Dispose')
 
 $manager = Await-WinRT ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
 
 $lastThumbKey = ""
 $lastThumbData = ""
+$thumbRetries = 0
 
 function Read-Thumbnail($thumbRef) {
     if ($null -eq $thumbRef) { return "" }
+    $stream = $null
+    $netStream = $null
+    $ms = $null
     try {
         $stream = Await-WinRT ($thumbRef.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
         if ($null -eq $stream) { return "" }
-        $size = [uint32]$stream.Size
-        if ($size -eq 0 -or $size -gt 1048576) {
-            $stream.Dispose()
-            return ""
-        }
-        $reader = [Windows.Storage.Streams.DataReader]::new($stream.GetInputStreamAt(0))
-        $null = Await-WinRT ($reader.LoadAsync($size)) ([uint32])
-        $bytes = New-Object byte[] $size
-        $reader.ReadBytes($bytes)
-        $contentType = $stream.ContentType
+        $rawType = ""
+        try { $rawType = [string]$contentTypeProp.GetValue($stream) } catch {}
+        $contentType = ($rawType -split '[,;]')[0].Trim()
         if ([string]::IsNullOrEmpty($contentType)) { $contentType = "image/jpeg" }
-        $reader.Dispose()
-        $stream.Dispose()
-        return "data:$contentType;base64," + [Convert]::ToBase64String($bytes)
+
+        $netStream = $asStreamForRead.Invoke($null, @($stream))
+        if ($null -eq $netStream) { return "" }
+        $ms = New-Object System.IO.MemoryStream
+        $buf = New-Object byte[] 16384
+        $total = 0
+        while (($n = $netStream.Read($buf, 0, $buf.Length)) -gt 0) {
+            $total += $n
+            if ($total -gt 1048576) { return "" }
+            $ms.Write($buf, 0, $n)
+        }
+        if ($total -eq 0) { return "" }
+        return "data:$contentType;base64," + [Convert]::ToBase64String($ms.ToArray())
     } catch {
         return ""
+    } finally {
+        if ($null -ne $ms) { $ms.Dispose() }
+        if ($null -ne $netStream) { $netStream.Dispose() }
+        if ($null -ne $stream) { try { $disposeMethod.Invoke($stream, $null) | Out-Null } catch {} }
     }
 }
 
@@ -60,6 +81,7 @@ function Get-MediaSnapshot {
     if ($null -eq $session) {
         $script:lastThumbKey = ""
         $script:lastThumbData = ""
+        $script:thumbRetries = 0
         return @{ hasSession = $false; status = "Idle" }
     }
 
@@ -95,7 +117,11 @@ function Get-MediaSnapshot {
     $thumbKey = "$artist|$title|$album"
     if ($thumbKey -ne $script:lastThumbKey) {
         $script:lastThumbKey = $thumbKey
+        $script:thumbRetries = 0
         $script:lastThumbData = if ($props -and $props.Thumbnail) { Read-Thumbnail $props.Thumbnail } else { "" }
+    } elseif ([string]::IsNullOrEmpty($script:lastThumbData) -and $script:thumbRetries -lt 5 -and $props -and $props.Thumbnail) {
+        $script:thumbRetries++
+        $script:lastThumbData = Read-Thumbnail $props.Thumbnail
     }
 
     return @{

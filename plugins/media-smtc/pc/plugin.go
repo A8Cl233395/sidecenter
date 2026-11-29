@@ -49,10 +49,13 @@ type smtcPlugin struct {
 	// Cached NetEase 3.x enrichment + local playback clock (when SMTC timeline is 0)
 	ncmKey        string
 	ncmTrack      *neteaseTrack
+	ncmMisses     int
 	estPosSec     float64
 	lastTickTime  time.Time
 	lastPlayState string
 }
+
+const maxNeteaseLookupRetries = 8
 
 func init() {
 	plugin.RegisterPC(&smtcPlugin{})
@@ -81,6 +84,7 @@ func (p *smtcPlugin) Start(ctx context.Context, pctx plugin.PCContext) error {
 		}
 		// Force fresh publish on wake.
 		p.lastRaw = ""
+		p.ncmMisses = 0
 		p.pollAndPublish(ctx)
 
 		ticker := time.NewTicker(1 * time.Second)
@@ -144,9 +148,12 @@ func (p *smtcPlugin) pollAndPublish(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	// Only publish when the raw SMTC snapshot changes (track/status/seek/rate/display wake).
-	// Web Display extrapolates live playback position locally from (positionSec, updatedAt, playbackRate).
-	if line == p.lastRaw {
+	// Only publish when the raw SMTC snapshot changes (track/status/seek/rate/display wake),
+	// OR when a recent NetEase track change missed webdb.dat (NetEase flushes historyTracks
+	// slightly after updating SMTC, while its SMTC position stays 0 so raw snapshots stay identical).
+	sameRaw := line == p.lastRaw
+	needsNeteaseRetry := p.ncmKey != "" && p.ncmTrack == nil && p.ncmMisses < maxNeteaseLookupRetries
+	if sameRaw && !needsNeteaseRetry {
 		return
 	}
 	var st MediaState
@@ -155,6 +162,10 @@ func (p *smtcPlugin) pollAndPublish(ctx context.Context) {
 	}
 	p.lastRaw = line
 	p.enrichState(&st)
+	if sameRaw && p.ncmTrack == nil {
+		// Retry still missed webdb.dat; skip republishing identical state.
+		return
+	}
 	st.UpdatedAt = time.Now().UnixMilli()
 	if p.pcCtx != nil {
 		p.pcCtx.PublishState(st)
@@ -168,6 +179,7 @@ func (p *smtcPlugin) enrichState(st *MediaState) {
 	if !st.HasSession {
 		p.ncmKey = ""
 		p.ncmTrack = nil
+		p.ncmMisses = 0
 		p.estPosSec = 0
 		p.lastTickTime = time.Time{}
 		p.lastPlayState = ""
@@ -194,6 +206,9 @@ func (p *smtcPlugin) enrichState(st *MediaState) {
 	st.PositionUpdatedAt = 0
 
 	if !isNeteaseApp(st.AppID) {
+		p.ncmKey = ""
+		p.ncmTrack = nil
+		p.ncmMisses = 0
 		st.Source = "smtc"
 		return
 	}
@@ -201,26 +216,28 @@ func (p *smtcPlugin) enrichState(st *MediaState) {
 	st.Source = "netease"
 	key := st.Artist + "|" + st.Title
 	trackChanged := key != p.ncmKey
+	if trackChanged {
+		p.ncmKey = key
+		p.ncmTrack = nil
+		p.ncmMisses = 0
+		p.estPosSec = 0
+		p.lastTickTime = now
+	}
 
-	if trackChanged || p.ncmTrack == nil {
+	if p.ncmTrack == nil && p.ncmMisses < maxNeteaseLookupRetries {
 		if t, ok := lookupNeteaseTrack(st.Title); ok {
 			p.ncmTrack = t
-			p.ncmKey = key
-			if trackChanged {
-				// Seed initial position from NetEase's exact playtime timestamp if recent.
-				elapsed := float64(now.UnixMilli()-t.PlaytimeMs) / 1000.0
-				if elapsed >= 0 && (t.DurationSec <= 0 || elapsed <= t.DurationSec) {
-					p.estPosSec = elapsed
-				} else {
-					p.estPosSec = 0
-				}
-				p.lastTickTime = now
+			p.ncmMisses = 0
+			// Seed playback position from NetEase's exact playtime timestamp if recent.
+			elapsed := float64(now.UnixMilli()-t.PlaytimeMs) / 1000.0
+			if elapsed >= 0 && (t.DurationSec <= 0 || elapsed <= t.DurationSec) {
+				p.estPosSec = elapsed
+			} else {
+				p.estPosSec = 0
 			}
-		} else if trackChanged {
-			p.ncmKey = key
-			p.ncmTrack = nil
-			p.estPosSec = 0
 			p.lastTickTime = now
+		} else {
+			p.ncmMisses++
 		}
 	}
 
@@ -229,7 +246,7 @@ func (p *smtcPlugin) enrichState(st *MediaState) {
 		if st.Album == "" {
 			st.Album = p.ncmTrack.Album
 		}
-		if st.Thumbnail == "" && p.ncmTrack.CoverURL != "" {
+		if p.ncmTrack.CoverURL != "" {
 			st.Thumbnail = p.ncmTrack.CoverURL
 		}
 		if st.DurationSec <= 0 && p.ncmTrack.DurationSec > 0 {
