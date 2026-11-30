@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"sidecenter/internal/server"
@@ -59,6 +60,11 @@ func main() {
 		if r.URL.Path != "/" {
 			candidate := filepath.Join(absWebDir, filepath.Clean(r.URL.Path))
 			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				if strings.HasPrefix(r.URL.Path, "/assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				} else {
+					w.Header().Set("Cache-Control", "no-cache")
+				}
 				fs.ServeHTTP(w, r)
 				return
 			}
@@ -69,6 +75,9 @@ func main() {
 			_, _ = w.Write([]byte(`<h2>SideCenter Hub</h2><p>Web UI not built yet. Run <code>bun run build</code> in <code>web/</code>.</p>`))
 			return
 		}
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
 		http.ServeFile(w, r, indexPath)
 	})
 

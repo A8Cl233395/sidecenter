@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { WebPlugin, WidgetProps } from '../../../web/src/sdk/types';
+import { Led, Tile, ViewHeader } from '../../../web/src/ui';
+import './style.css';
 
 const ClockCenterView: React.FC<WidgetProps> = ({ pcConnected, hubConnected }) => {
   const [now, setNow] = useState(() => new Date());
@@ -13,32 +15,36 @@ const ClockCenterView: React.FC<WidgetProps> = ({ pcConnected, hubConnected }) =
   const mm = now.getMinutes().toString().padStart(2, '0');
   const ss = now.getSeconds().toString().padStart(2, '0');
   const ymd = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}`;
-  const weekday = now.toLocaleDateString('zh-CN', { weekday: 'short' });
+  const weekday = now.toLocaleDateString('en-US', { weekday: 'short' });
   const dateStr = `${ymd} ${weekday}`;
+
+  const hubTone = hubConnected ? 'ok' : 'attn';
+  const pcTone = pcConnected ? 'ok' : 'idle';
 
   return (
     <div className="sc-clock-center">
-      <div className="sc-clock-meta-row">
-        <span className="sc-tag">SYS // CLOCK</span>
-        <span className="sc-clock-date">{dateStr}</span>
-      </div>
+      <ViewHeader kicker="CLOCK" right={<span className="sc-clock-date">{dateStr}</span>} />
 
       <div className="sc-clock-digits">
-        <span className="sc-clock-hm">{hh}:{mm}</span>
+        <span className="sc-clock-hm">
+          {hh}:{mm}
+        </span>
         <span className="sc-clock-sec">{ss}</span>
       </div>
 
-      <div className="sc-clock-status-strip">
-        <div className="sc-kv-cell">
-          <span className="sc-kv-k">HUB</span>
-          <span className={`sc-kv-v ${hubConnected ? 'is-ok' : 'is-warn'}`}>
-            {hubConnected ? 'LINKED' : 'RETRY'}
+      <div className="sc-clock-strip">
+        <div className="sc-clock-kv">
+          <span className="sc-clock-k">HUB</span>
+          <span className="sc-clock-v" data-tone={hubTone}>
+            <Led tone={hubTone} />
+            <span>{hubConnected ? 'Online' : 'Reconnecting'}</span>
           </span>
         </div>
-        <div className="sc-kv-cell">
-          <span className="sc-kv-k">PC AGENT</span>
-          <span className={`sc-kv-v ${pcConnected ? 'is-ok' : 'is-off'}`}>
-            {pcConnected ? 'ONLINE' : 'OFFLINE'}
+        <div className="sc-clock-kv">
+          <span className="sc-clock-k">PC</span>
+          <span className="sc-clock-v" data-tone={pcTone}>
+            <Led tone={pcTone} />
+            <span>{pcConnected ? 'Online' : 'Offline'}</span>
           </span>
         </div>
       </div>
@@ -46,7 +52,6 @@ const ClockCenterView: React.FC<WidgetProps> = ({ pcConnected, hubConnected }) =
   );
 };
 
-/** Right Rail: Compact 64px Digital Clock Tile */
 const ClockRightTile: React.FC<WidgetProps> = ({ navigate }) => {
   const [now, setNow] = useState(() => new Date());
 
@@ -59,24 +64,21 @@ const ClockRightTile: React.FC<WidgetProps> = ({ navigate }) => {
   const mm = now.getMinutes().toString().padStart(2, '0');
   const ss = now.getSeconds().toString().padStart(2, '0');
   const md = `${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}`;
-  const weekday = now.toLocaleDateString('zh-CN', { weekday: 'short' });
+  const weekday = now.toLocaleDateString('en-US', { weekday: 'short' });
 
   return (
-    <button
-      type="button"
-      className="sc-right-clock"
-      onClick={() => navigate('clock:center')}
-      title="Open Desk Clock"
-    >
-      <div className="sc-right-clock-head">
-        <span className="sc-right-clock-tag">CLOCK</span>
-        <span className="sc-right-clock-date">{md} {weekday}</span>
-      </div>
-      <div className="sc-right-clock-time">
-        <span className="sc-right-clock-hm">{hh}:{mm}</span>
-        <span className="sc-right-clock-sec">:{ss}</span>
-      </div>
-    </button>
+    <Tile
+      label="CLOCK"
+      value={
+        <>
+          {hh}:{mm}
+          <span className="sc-clock-rsec">:{ss}</span>
+        </>
+      }
+      sub={`${md} ${weekday}`}
+      onOpen={() => navigate('clock:center')}
+      title="Open desk clock"
+    />
   );
 };
 
@@ -89,6 +91,7 @@ const clockPlugin: WebPlugin = {
       zone: 'center',
       label: 'CLOCK',
       shortCode: 'CLK',
+      icon: 'clock',
       defaultEnabled: true,
       Component: ClockCenterView,
     },

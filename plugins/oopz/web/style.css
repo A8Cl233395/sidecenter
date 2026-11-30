@@ -1,0 +1,310 @@
+.sc-oopz-center {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.sc-oopz-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sc-oopz-members {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(60px, auto);
+  align-content: start;
+  gap: var(--sp-2);
+  scrollbar-width: none;
+}
+
+.sc-oopz-members::-webkit-scrollbar {
+  display: none;
+}
+
+.sc-oopz-members.is-single {
+  grid-template-columns: 1fr;
+}
+
+.sc-oopz-member {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sc-oopz-member.is-talking {
+  border-color: var(--ok);
+  border-left-color: var(--ok);
+  background: var(--raised);
+}
+
+.sc-oopz-avatar {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text-strong);
+  font-family: var(--mono);
+  font-size: var(--fs-title);
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.sc-oopz-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sc-oopz-member-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.sc-oopz-member-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: 600;
+  color: var(--text-strong);
+  min-width: 0;
+}
+
+.sc-oopz-member-name > span:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-oopz-self-tag {
+  font-family: var(--mono);
+  font-size: var(--fs-cap);
+  line-height: var(--lh-cap);
+  font-weight: 600;
+  padding: 0 var(--sp-1);
+  background: var(--accent);
+  color: var(--on-accent);
+  flex-shrink: 0;
+}
+
+.sc-oopz-member-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.sc-oopz-mtag {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: 600;
+  color: var(--tone-text, var(--text-muted));
+}
+
+.sc-oopz-extra {
+  grid-column: 1 / -1;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px dashed var(--line-strong);
+  background: var(--panel);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.sc-oopz-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+  flex-shrink: 0;
+}
+
+.sc-oopz-ctrl {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 64px;
+  padding: 10px var(--sp-3);
+  border: 1px solid var(--line-strong);
+  border-left: var(--stripe) solid var(--tone, var(--line-strong));
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--dur-press) linear;
+}
+
+.sc-oopz-ctrl.is-muted {
+  border-color: var(--danger);
+  border-left-color: var(--danger);
+  background: var(--raised);
+}
+
+.sc-oopz-ctrl:active:not(:disabled) {
+  background: var(--press);
+  transform: translateY(1px);
+}
+
+.sc-oopz-ctrl:disabled {
+  cursor: not-allowed;
+  border-color: var(--line);
+  border-left-color: var(--line-strong);
+  color: var(--text-disabled);
+}
+
+.sc-oopz-ctrl-body {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sc-oopz-ctrl-icon {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sunken);
+  border: 1px solid var(--line-strong);
+  color: var(--text-strong);
+}
+
+.sc-oopz-ctrl.is-muted .sc-oopz-ctrl-icon {
+  border-color: var(--danger);
+  color: var(--danger-text);
+}
+
+.sc-oopz-ctrl:disabled .sc-oopz-ctrl-icon {
+  border-color: var(--line);
+  color: var(--text-disabled);
+}
+
+.sc-oopz-ctrl-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sc-oopz-ctrl-title {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-oopz-ctrl.is-muted .sc-oopz-ctrl-title {
+  color: var(--danger-text);
+}
+
+.sc-oopz-ctrl:disabled .sc-oopz-ctrl-title {
+  color: var(--text-disabled);
+}
+
+.sc-oopz-ctrl-sub {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 560px) {
+  .sc-oopz-members {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* —— Right rail control tile (no 14px nav header; two full-height buttons) —— */
+.sc-right-oopz {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--panel);
+}
+
+.sc-right-oopz-btn {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-strong);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  cursor: pointer;
+  transition: transform var(--dur-press) linear;
+}
+
+.sc-right-oopz-btn:last-child {
+  border-right: none;
+}
+
+.sc-right-oopz-btn.is-muted {
+  background: var(--raised);
+  color: var(--danger-text);
+  box-shadow: inset 0 calc(-1 * var(--stripe)) 0 var(--danger);
+}
+
+.sc-right-oopz-btn:active:not(:disabled) {
+  background: var(--press);
+  transform: translateY(1px);
+}
+
+.sc-right-oopz-btn:disabled {
+  cursor: not-allowed;
+  color: var(--text-disabled);
+}
+
+.sc-right-oopz-btn-lbl {
+  position: relative;
+  z-index: 1;
+  font-size: var(--fs-cap);
+  line-height: var(--lh-cap);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sc-right-oopz-btn.is-muted .sc-right-oopz-btn-lbl {
+  color: var(--danger-text);
+}
+
+.sc-right-oopz-btn:disabled .sc-right-oopz-btn-lbl {
+  color: var(--text-disabled);
+}

@@ -34,8 +34,8 @@ const winNotifyPlugin: WebPlugin<WinNotifyState> = {
   id: 'win-notify',
   name: 'Windows Notify',
   background: {
-    label: 'MUTE PC TOASTS',
-    description: 'Silence Windows toast banners via Focus Assist while display is online',
+    label: 'Mute PC Toasts',
+    description: 'Silence Windows banners via Focus Assist while display is online',
     defaultEnabled: false,
     Component: WinNotifySuppressBackground,
   },

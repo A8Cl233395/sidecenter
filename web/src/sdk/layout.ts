@@ -13,6 +13,7 @@ export function resolveAllSlots(plugins: WebPlugin<any>[]): ResolvedSlot[] {
         zone: s.zone,
         label: s.label,
         shortCode: s.shortCode,
+        icon: s.icon,
         defaultEnabled: s.defaultEnabled !== false,
         Component: s.Component,
       });

@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React from 'react';
 import type { WebPlugin, WidgetProps } from '../../../web/src/sdk/types';
+import { Icon, PendingBar, useAction, Wipe } from '../../../web/src/ui';
+import './style.css';
 
 interface ReplayState {
   ready?: boolean;
@@ -10,44 +12,43 @@ interface ReplayState {
 }
 
 const ReplayRightTile: React.FC<WidgetProps<ReplayState>> = ({ state, invoke, pcConnected }) => {
-  const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState<'idle' | 'ok' | 'err'>('idle');
+  const { run, pending, result } = useAction();
 
-  const handleSave = async () => {
-    setSaving(true);
-    setStatus('idle');
-    try {
-      await invoke('save');
-      setStatus('ok');
-      window.setTimeout(() => setStatus('idle'), 1400);
-    } catch {
-      setStatus('err');
-      window.setTimeout(() => setStatus('idle'), 1800);
-    } finally {
-      setSaving(false);
-    }
+  const handleSave = () => {
+    if (!pcConnected || pending) return;
+    void run(() => invoke('save'), { flashOk: true });
   };
+
+  const label =
+    result === 'ok'
+      ? 'Saved'
+      : result === 'bad'
+        ? 'Failed'
+        : pending
+          ? 'Saving…'
+          : 'Replay';
 
   return (
     <button
-      className={`sc-right-replay ${status === 'ok' ? 'is-ok' : ''} ${status === 'err' ? 'is-err' : ''}`}
-      disabled={!pcConnected || saving}
+      type="button"
+      className="sc-replay-tile"
+      data-result={result ?? undefined}
+      aria-busy={pending || undefined}
+      disabled={!pcConnected}
       onClick={handleSave}
+      title="Save instant replay"
     >
-      <div className="sc-right-replay-wipe" />
-      <div className="sc-right-replay-content">
-        <div className="sc-right-replay-head">
-          <span className="sc-right-replay-title-wrap">
-            <span className="sc-rec-sq" />
-            <span className="sc-right-replay-label">
-              {saving ? 'SAVING' : status === 'ok' ? 'SAVED' : status === 'err' ? 'ERROR' : 'REPLAY'}
-            </span>
-          </span>
+      <Wipe />
+      <div className="sc-replay-content">
+        <div className="sc-replay-head">
+          <Icon name="record" size={14} className="sc-replay-icon" />
+          <span className="sc-replay-label">{label}</span>
         </div>
-        <div className="sc-right-replay-sub">
-          {state?.target || 'CTRL+ALT+SHIFT+S'}
+        <div className="sc-replay-sub">
+          {!pcConnected ? 'PC offline' : state?.target || 'CTRL+ALT+SHIFT+S'}
         </div>
       </div>
+      <PendingBar active={pending} />
     </button>
   );
 };

@@ -1,5 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import type { WebPlugin, WidgetProps } from '../../../web/src/sdk/types';
+import {
+  Badge,
+  Count,
+  EmptyState,
+  Icon,
+  IconBtn,
+  Led,
+  PendingBar,
+  Tile,
+  useAction,
+  ViewHeader,
+  type Tone,
+} from '../../../web/src/ui';
+import './style.css';
 
 interface OpenCodeOp {
   id: string;
@@ -44,28 +58,148 @@ function formatClock(ts: number | undefined): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
+function statusToTone(status: string): Tone {
+  switch (status) {
+    case 'running':
+      return 'live';
+    case 'waiting':
+    case 'interrupted':
+      return 'attn';
+    case 'done':
+      return 'ok';
+    case 'error':
+      return 'bad';
+    default:
+      return 'idle';
+  }
+}
+
 function statusLabel(status: string): string {
   switch (status) {
     case 'running':
-      return 'RUNNING';
+      return 'Running';
     case 'waiting':
-      return 'WAITING';
+      return 'Waiting';
     case 'done':
-      return 'DONE';
+      return 'Done';
     case 'error':
-      return 'ERROR';
+      return 'Failed';
     case 'interrupted':
-      return 'STOPPED';
+      return 'Stopped';
     default:
-      return status.toUpperCase();
+      return status;
   }
 }
+
+function opTone(status: string): Tone {
+  switch (status) {
+    case 'running':
+      return 'live';
+    case 'ok':
+      return 'ok';
+    case 'error':
+      return 'bad';
+    default:
+      return 'idle';
+  }
+}
+
+const TaskCard: React.FC<{
+  task: OpenCodeTask;
+  nowMs: number;
+  pcConnected: boolean;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  onOpen: () => Promise<unknown>;
+}> = ({ task, nowMs, pcConnected, expanded, onToggleExpand, onOpen }) => {
+  const openAct = useAction();
+  const isActive = task.status === 'running' || task.status === 'waiting';
+  const tone = statusToTone(task.status);
+  const ops = (task.recentOps ?? []).slice(0, 3);
+  const ttlRemainMs =
+    !isActive && task.updatedAt > 0
+      ? Math.max(0, FINISHED_TTL_MS - Math.max(0, nowMs - task.updatedAt))
+      : 0;
+  const ttlRatio =
+    !isActive && task.updatedAt > 0 ? Math.max(0, Math.min(1, ttlRemainMs / FINISHED_TTL_MS)) : 0;
+  const ttlSec = Math.ceil(ttlRemainMs / 1000);
+
+  return (
+    <div
+      className={`ui-card sc-oc-card ${!expanded ? 'is-collapsed' : ''}`}
+      data-tone={tone}
+    >
+      <button
+        type="button"
+        className="sc-oc-card-main"
+        disabled={!pcConnected}
+        aria-busy={openAct.pending || undefined}
+        onClick={() => void openAct.run(onOpen)}
+        title="Focus session on PC"
+      >
+        <div className="sc-oc-card-top">
+          <span className="sc-oc-proj">
+            <span className="sc-oc-proj-name">{task.projectName || 'OPENCODE'}</span>
+            <Icon name="external" size={13} className="sc-oc-proj-ext" />
+          </span>
+          <span className="sc-oc-card-meta">
+            <span className="sc-oc-status" data-tone={tone}>
+              {statusLabel(task.status)}
+            </span>
+            <span className="sc-oc-time">
+              {isActive
+                ? formatElapsed(task.startedAt, nowMs)
+                : `${formatClock(task.updatedAt)} · ${ttlSec}s`}
+            </span>
+          </span>
+        </div>
+
+        <div className="sc-oc-title">{task.title || task.sessionId}</div>
+
+        {expanded && (
+          <div className="sc-oc-body">
+            {task.lastText && <div className="sc-oc-ai-text">{task.lastText}</div>}
+
+            {isActive && ops.length > 0 && (
+              <div className="sc-oc-ops">
+                {ops.map((op) => (
+                  <div key={op.id} className="sc-oc-op-row">
+                    <Led tone={opTone(op.status)} />
+                    <span className="sc-oc-op-name">{op.name}</span>
+                    {op.summary && <span className="sc-oc-op-sum">{op.summary}</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {task.detail && <div className="sc-oc-detail">{task.detail}</div>}
+          </div>
+        )}
+
+        <PendingBar active={openAct.pending} />
+      </button>
+
+      <div className="sc-oc-card-fold">
+        <IconBtn
+          icon={expanded ? 'minus' : 'plus'}
+          label={expanded ? 'Collapse task' : 'Expand task'}
+          iconSize={16}
+          onClick={onToggleExpand}
+        />
+      </div>
+
+      {!isActive && task.updatedAt > 0 && (
+        <div className="sc-oc-ttl-bar" aria-hidden="true">
+          <div className="sc-oc-ttl-fill" style={{ transform: `scaleX(${ttlRatio})` }} />
+        </div>
+      )}
+    </div>
+  );
+};
 
 /** Center Stage: Active & Recent OpenCode Sessions */
 const OpenCodeCenterView: React.FC<WidgetProps<OpenCodeState>> = ({ state, pcConnected, invoke }) => {
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [openingId, setOpeningId] = useState<string>('');
-  // Expanded by default; only explicitly collapsed sessionIds are stored here.
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   const tasks = state?.tasks ?? [];
@@ -80,7 +214,6 @@ const OpenCodeCenterView: React.FC<WidgetProps<OpenCodeState>> = ({ state, pcCon
     return () => window.clearInterval(id);
   }, [running, waiting, hasFinished]);
 
-  // Prune collapsed map for sessions no longer in tasks so it never grows unbounded.
   useEffect(() => {
     const active = new Set(tasks.map((t) => t.sessionId));
     setCollapsed((prev) => {
@@ -98,45 +231,35 @@ const OpenCodeCenterView: React.FC<WidgetProps<OpenCodeState>> = ({ state, pcCon
     setCollapsed((prev) => ({ ...prev, [sessionId]: !prev[sessionId] }));
   };
 
-  const openSession = async (task: OpenCodeTask) => {
-    if (!pcConnected || openingId) return;
-    setOpeningId(task.sessionId);
-    try {
-      await invoke('open', { sessionId: task.sessionId, directory: task.directory });
-    } catch {
-      // ignore transient action errors
-    } finally {
-      window.setTimeout(() => setOpeningId(''), 400);
-    }
-  };
-
   return (
     <div className="sc-oc-center">
-      <div className="sc-oc-head">
-        <div className="sc-oc-head-left">
-          <span className="sc-tag">OPENCODE // TASKS</span>
-          <span className={`sc-state-flag ${connected ? 'is-ok' : ''}`}>
-            {!pcConnected ? 'PC OFF' : connected ? 'SVC OK' : 'SVC OFF'}
-          </span>
-        </div>
-        <div className="sc-oc-head-counts">
-          {waiting > 0 && <span className="sc-oc-pill is-waiting">{waiting} WAIT</span>}
-          {running > 0 && <span className="sc-oc-pill is-running">{running} RUN</span>}
-          {running === 0 && waiting === 0 && <span className="sc-oc-pill">IDLE</span>}
-        </div>
-      </div>
+      <ViewHeader
+        kicker="OPENCODE"
+        badge={
+          <Badge tone={connected ? 'ok' : 'idle'}>
+            {!pcConnected ? 'PC offline' : connected ? 'Online' : 'Not running'}
+          </Badge>
+        }
+        right={
+          <>
+            {waiting > 0 && <Count tone="attn" value={waiting} label="waiting" />}
+            {running > 0 && <Count tone="live" value={running} label="running" />}
+            {running === 0 && waiting === 0 && <Count tone="idle" label="Idle" />}
+          </>
+        }
+      />
 
       {tasks.length === 0 ? (
-        <div className="sc-center-empty">
-          <div className="sc-center-empty-title">
-            {connected ? 'NO ACTIVE OPENCODE TASKS' : 'WAITING FOR OPENCODE SERVICE'}
-          </div>
-          <div className="sc-center-empty-sub">
-            {connected
-              ? 'RUN A TASK IN OPENCODE TUI OR DESKTOP TO TRACK IT HERE'
-              : 'START OPENCODE ON PC TO CONNECT AUTOMATICALLY'}
-          </div>
-        </div>
+        <EmptyState
+          title={!pcConnected ? 'PC offline' : connected ? 'No active tasks' : 'OPENCODE not running'}
+          hint={
+            !pcConnected
+              ? 'Start SideCenter on PC to connect.'
+              : connected
+                ? 'Start a task in OPENCODE on PC to track it here.'
+                : 'Launch OPENCODE on PC to connect automatically.'
+          }
+        />
       ) : (
         <div
           className={[
@@ -148,154 +271,77 @@ const OpenCodeCenterView: React.FC<WidgetProps<OpenCodeState>> = ({ state, pcCon
             .filter(Boolean)
             .join(' ')}
         >
-          {tasks.map((task) => {
-            const isActive = task.status === 'running' || task.status === 'waiting';
-            const isOpening = openingId === task.sessionId;
-            const isExpanded = !collapsed[task.sessionId];
-            const ops = (task.recentOps ?? []).slice(0, 3);
-            const ttlRemainMs = !isActive && task.updatedAt > 0
-              ? Math.max(0, FINISHED_TTL_MS - Math.max(0, nowMs - task.updatedAt))
-              : 0;
-            const ttlRatio = !isActive && task.updatedAt > 0
-              ? Math.max(0, Math.min(1, ttlRemainMs / FINISHED_TTL_MS))
-              : 0;
-            const ttlSec = Math.ceil(ttlRemainMs / 1000);
-            return (
-              <div
-                key={task.sessionId}
-                className={`sc-oc-card is-${task.status} ${isOpening ? 'is-opening' : ''} ${!isExpanded ? 'is-collapsed' : ''}`}
-                role="button"
-                tabIndex={0}
-                onClick={() => openSession(task)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    openSession(task);
-                  }
-                }}
-              >
-                <div className="sc-oc-card-top">
-                  <span className="sc-oc-proj">{task.projectName || 'OPENCODE'}</span>
-                  <div className="sc-oc-card-meta">
-                    <span className={`sc-oc-status is-${task.status}`}>
-                      {statusLabel(task.status)}
-                    </span>
-                    <span className="sc-oc-time">
-                      {isActive
-                        ? formatElapsed(task.startedAt, nowMs)
-                        : `${formatClock(task.updatedAt)} · ${ttlSec}s`}
-                    </span>
-                    <button
-                      type="button"
-                      className="sc-oc-fold-btn"
-                      aria-label={isExpanded ? 'Collapse task' : 'Expand task'}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleCollapse(task.sessionId);
-                      }}
-                    >
-                      {isExpanded ? '−' : '+'}
-                    </button>
-                  </div>
-                </div>
-                <div className="sc-oc-title">{task.title || task.sessionId}</div>
-
-                {isExpanded && (
-                  <div className="sc-oc-body">
-                    {/* Pinned AI output text stays at the very top until the next text arrives */}
-                    {task.lastText && (
-                      <div className="sc-oc-ai-text">{task.lastText}</div>
-                    )}
-
-                    {/* Up to 3 most recent operations while task is running/waiting */}
-                    {isActive && ops.length > 0 && (
-                      <div className="sc-oc-ops">
-                        {ops.map((op) => (
-                          <div key={op.id} className="sc-oc-op-row">
-                            <span className={`sc-oc-op-dot is-${op.status}`} />
-                            <span className="sc-oc-op-name">{op.name}</span>
-                            {op.summary && <span className="sc-oc-op-sum">{op.summary}</span>}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {task.detail && <div className="sc-oc-detail">{task.detail}</div>}
-                  </div>
-                )}
-
-                {!isActive && task.updatedAt > 0 && (
-                  <div className="sc-oc-ttl-bar" aria-hidden="true">
-                    <div
-                      className="sc-oc-ttl-fill"
-                      style={{ transform: `scaleX(${ttlRatio})` }}
-                    />
-                  </div>
-                )}
-              </div>
-            );
-          })}
+          {tasks.map((task) => (
+            <TaskCard
+              key={task.sessionId}
+              task={task}
+              nowMs={nowMs}
+              pcConnected={pcConnected}
+              expanded={!collapsed[task.sessionId]}
+              onToggleExpand={() => toggleCollapse(task.sessionId)}
+              onOpen={() => invoke('open', { sessionId: task.sessionId, directory: task.directory })}
+            />
+          ))}
         </div>
       )}
     </div>
   );
 };
 
-/** Right Rail: Compact 64px OpenCode Status Tile */
+/** Right Rail: Compact OpenCode Status Tile */
 const OpenCodeRightTile: React.FC<WidgetProps<OpenCodeState>> = ({ state, pcConnected, navigate }) => {
   const running = state?.runningCount ?? 0;
   const waiting = state?.waitingCount ?? 0;
   const connected = Boolean(pcConnected && state?.connected);
   const topTask = state?.tasks?.[0];
 
-  const tone = !connected
-    ? 'is-off'
+  const tone: Tone = !connected
+    ? 'idle'
     : waiting > 0
-      ? 'is-waiting'
+      ? 'attn'
       : running > 0
-        ? 'is-running'
-        : 'is-idle';
+        ? 'live'
+        : 'idle';
 
-  const mainText = !connected
-    ? 'OFFLINE'
-    : waiting > 0
-      ? `${waiting} WAIT`
-      : running > 0
-        ? `${running} RUN`
-        : 'IDLE';
+  const mainText = !pcConnected
+    ? 'PC offline'
+    : !connected
+      ? 'Offline'
+      : waiting > 0
+        ? `${waiting} wait`
+        : running > 0
+          ? `${running} run`
+          : 'Idle';
 
   const subText = topTask
     ? `${topTask.projectName}: ${topTask.title}`
     : connected
-      ? 'NO TASKS'
-      : 'SVC OFFLINE';
+      ? 'No tasks'
+      : 'Waiting';
 
   return (
-    <button
-      type="button"
-      className={`sc-right-oc ${tone}`}
-      onClick={() => navigate('opencode:center')}
-      title="Open OpenCode tasks"
-    >
-      <div className="sc-right-oc-head">
-        <span className="sc-right-oc-tag">OPENCODE</span>
-        <span className={`sc-right-oc-sq ${tone}`} />
-      </div>
-      <div className="sc-right-oc-val">{mainText}</div>
-      <div className="sc-right-oc-sub">{subText}</div>
-    </button>
+    <Tile
+      label="OPENCODE"
+      tone={tone}
+      emphasize={waiting > 0 || running > 0}
+      value={mainText}
+      sub={subText}
+      onOpen={() => navigate('opencode:center')}
+      title="Open OPENCODE tasks"
+    />
   );
 };
 
 const opencodePlugin: WebPlugin<OpenCodeState> = {
   id: 'opencode',
-  name: 'OpenCode Tasks',
+  name: 'OPENCODE Tasks',
   slots: [
     {
       slotId: 'opencode:center',
       zone: 'center',
       label: 'OPENCODE',
       shortCode: 'OC',
+      icon: 'opencode',
       defaultEnabled: true,
       Component: OpenCodeCenterView,
     },

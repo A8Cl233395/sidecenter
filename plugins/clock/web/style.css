@@ -1,0 +1,89 @@
+.sc-clock-center {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.sc-clock-date {
+  font-family: var(--mono);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-clock-digits {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 0.95;
+}
+
+.sc-clock-hm {
+  font-size: var(--fs-display);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-strong);
+}
+
+.sc-clock-sec {
+  font-size: var(--fs-num-m);
+  font-weight: 700;
+  color: var(--accent-text);
+}
+
+.sc-grid-pane .sc-clock-hm {
+  font-size: var(--fs-num-l);
+}
+
+.sc-grid-pane .sc-clock-sec {
+  font-size: var(--fs-h);
+}
+
+.sc-clock-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.sc-clock-kv {
+  padding: var(--sp-2) var(--sp-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  border-right: 1px solid var(--line);
+}
+
+.sc-clock-kv:last-child {
+  border-right: none;
+}
+
+.sc-clock-k {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sc-clock-v {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--tone-text, var(--text-muted));
+}
+
+.sc-clock-rsec {
+  margin-left: 2px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+}

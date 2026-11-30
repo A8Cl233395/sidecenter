@@ -7,6 +7,7 @@ import type {
   ResolvedBackground,
   ResolvedSlot,
 } from '../sdk/types';
+import { Btn, ConfirmBtn, Icon, IconBtn, Kicker, Seg, Toggle } from '../ui';
 
 interface LayoutDrawerProps {
   open: boolean;
@@ -52,14 +53,12 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
   const centerAll = allSlots.filter((s) => s.zone === 'center');
   const rightAll = allSlots.filter((s) => s.zone === 'right');
   const bottomAll = allSlots.filter((s) => s.zone === 'bottom');
-
   const slotMap = new Map(allSlots.map((s) => [s.slotId, s]));
 
-  const toggleBackground = (pluginId: string) => {
-    const enabled = layout.backgrounds.includes(pluginId);
+  const toggleBackground = (pluginId: string, enabled: boolean) => {
     const nextBackgrounds = enabled
-      ? layout.backgrounds.filter((id) => id !== pluginId)
-      : [...layout.backgrounds, pluginId];
+      ? Array.from(new Set([...layout.backgrounds, pluginId]))
+      : layout.backgrounds.filter((id) => id !== pluginId);
     onChange({ ...layout, backgrounds: nextBackgrounds });
   };
 
@@ -114,20 +113,16 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
     return count;
   };
 
-  const toggleInZone = (zone: SortableZone, slotId: string) => {
+  const setInZone = (zone: SortableZone, slotId: string, enabled: boolean) => {
     const cur = layout[zone];
-    const exists = cur.includes(slotId);
-    const nextList = exists ? cur.filter((id) => id !== slotId) : [...cur, slotId];
+    const nextList = enabled
+      ? Array.from(new Set([...cur, slotId]))
+      : cur.filter((id) => id !== slotId);
     const next: LayoutConfig = { ...layout, [zone]: nextList };
     if (zone === 'center' && !nextList.includes(next.activeCenter)) {
       next.activeCenter = nextList[0] || '';
     }
     onChange(next);
-  };
-
-  const reorderInZone = (zone: SortableZone, index: number, delta: -1 | 1) => {
-    const nextList = moveItem(layout[zone], index, delta);
-    onChange({ ...layout, [zone]: nextList });
   };
 
   const startDrag = (zone: SortableZone, slotId: string, e: React.PointerEvent<HTMLButtonElement>) => {
@@ -148,27 +143,25 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
     let newOffsetY = drag.offsetY + (e.clientY - drag.lastY);
     let swapped = false;
 
-    // Check swap with previous item
     if (curIdx > 0) {
       const prevEl = rowRefs.current.get(`${drag.zone}:${list[curIdx - 1]}`);
       if (prevEl) {
         const rect = prevEl.getBoundingClientRect();
         if (e.clientY < rect.top + rect.height / 2) {
           onChange({ ...layout, [drag.zone]: moveItem(list, curIdx, -1) });
-          newOffsetY += rect.height + 6;
+          newOffsetY += rect.height;
           swapped = true;
         }
       }
     }
 
-    // Check swap with next item
     if (!swapped && curIdx < list.length - 1) {
       const nextEl = rowRefs.current.get(`${drag.zone}:${list[curIdx + 1]}`);
       if (nextEl) {
         const rect = nextEl.getBoundingClientRect();
         if (e.clientY > rect.top + rect.height / 2) {
           onChange({ ...layout, [drag.zone]: moveItem(list, curIdx, 1) });
-          newOffsetY -= rect.height + 6;
+          newOffsetY -= rect.height;
         }
       }
     }
@@ -196,10 +189,18 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
   const centerSplit = orderedForEditor('center', centerAll);
   const rightSplit = orderedForEditor('right', rightAll);
 
-  const renderSortableSection = (title: string, zone: SortableZone, split: { enabled: ResolvedSlot[]; disabled: ResolvedSlot[] }) => (
+  const renderSortableSection = (
+    title: string,
+    code: string,
+    zone: SortableZone,
+    split: { enabled: ResolvedSlot[]; disabled: ResolvedSlot[] }
+  ) => (
     <section className="sc-drawer-sec">
-      <div className="sc-drawer-sec-title">{title}</div>
-      {split.enabled.map((s, idx) => {
+      <div className="sc-drawer-sec-title">
+        <span>{title}</span>
+        <span className="sc-drawer-sec-code">{code}</span>
+      </div>
+      {split.enabled.map((s) => {
         const isDragging = drag?.zone === zone && drag.slotId === s.slotId;
         return (
           <div
@@ -209,55 +210,49 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
               if (el) rowRefs.current.set(k, el);
               else rowRefs.current.delete(k);
             }}
-            className={`sc-drawer-row is-clickable is-on ${isDragging ? 'is-dragging' : ''}`}
+            className={`sc-drawer-row is-on ${isDragging ? 'is-dragging' : ''}`}
             style={isDragging ? { transform: `translateY(${drag.offsetY}px)` } : undefined}
-            onClick={() => toggleInZone(zone, s.slotId)}
           >
-            <span className="sc-drawer-toggle is-on">ON</span>
             <div className="sc-drawer-row-meta">
               <span className="sc-drawer-row-label">{s.label}</span>
               <span className="sc-drawer-row-sub">{s.pluginName}</span>
             </div>
-            <div className="sc-drawer-move" onClick={(e) => e.stopPropagation()}>
-              <button
-                disabled={idx === 0}
-                onClick={() => reorderInZone(zone, idx, -1)}
-                aria-label="Move up"
-              >
-                ▲
-              </button>
-              <button
-                disabled={idx === split.enabled.length - 1}
-                onClick={() => reorderInZone(zone, idx, 1)}
-                aria-label="Move down"
-              >
-                ▼
-              </button>
-              <button
-                className="sc-drawer-drag-handle"
-                onPointerDown={(e) => startDrag(zone, s.slotId, e)}
-                onPointerMove={moveDrag}
-                onPointerUp={endDrag}
-                onPointerCancel={endDrag}
-                aria-label="Drag to reorder"
-                title="Drag to reorder"
-              >
-                ≡
-              </button>
+            <div className="sc-drawer-row-ctl">
+              <Toggle
+                checked
+                label={`Disable ${s.label}`}
+                onChange={(next) => setInZone(zone, s.slotId, next)}
+              />
+              {split.enabled.length > 1 && (
+                <button
+                  type="button"
+                  className="sc-drawer-drag"
+                  onPointerDown={(e) => startDrag(zone, s.slotId, e)}
+                  onPointerMove={moveDrag}
+                  onPointerUp={endDrag}
+                  onPointerCancel={endDrag}
+                  aria-label={`Drag to reorder ${s.label}`}
+                  title="Hold and drag to reorder"
+                >
+                  <Icon name="drag" size={18} />
+                </button>
+              )}
             </div>
           </div>
         );
       })}
       {split.disabled.map((s) => (
-        <div
-          key={s.slotId}
-          className="sc-drawer-row is-clickable"
-          onClick={() => toggleInZone(zone, s.slotId)}
-        >
-          <span className="sc-drawer-toggle">OFF</span>
+        <div key={s.slotId} className="sc-drawer-row">
           <div className="sc-drawer-row-meta">
             <span className="sc-drawer-row-label">{s.label}</span>
             <span className="sc-drawer-row-sub">{s.pluginName}</span>
+          </div>
+          <div className="sc-drawer-row-ctl">
+            <Toggle
+              checked={false}
+              label={`Enable ${s.label}`}
+              onChange={(next) => setInZone(zone, s.slotId, next)}
+            />
           </div>
         </div>
       ))}
@@ -266,271 +261,243 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
 
   return (
     <>
-      {open && (
-        <div
-          className="sc-drawer-backdrop"
-          onClick={onClose}
-          aria-hidden="true"
-        />
-      )}
+      {open && <div className="sc-drawer-backdrop" onClick={onClose} aria-hidden="true" />}
       <aside className={`sc-drawer ${open ? 'is-open' : ''}`} aria-hidden={!open}>
-      <div className="sc-drawer-header">
-        <div>
-          <div className="sc-drawer-kicker">LAYOUT // CONFIG</div>
-          <div className="sc-drawer-title">SLOT ASSIGNMENT</div>
+        <div className="sc-drawer-header">
+          <div className="sc-drawer-heading">
+            <Kicker>LAYOUT</Kicker>
+            <div className="sc-drawer-title">Display &amp; Layout</div>
+          </div>
+          <IconBtn icon="close" label="Close layout settings" onClick={onClose} />
         </div>
-        <button className="sc-drawer-close" onClick={onClose}>
-          CLOSE [X]
-        </button>
-      </div>
 
-      <div className="sc-drawer-body">
-        {/* DISPLAY THEME */}
-        <section className="sc-drawer-sec">
-          <div className="sc-drawer-sec-title">DISPLAY // THEME</div>
-          <div
-            className={`sc-drawer-row is-clickable ${layout.oled ? 'is-on' : ''}`}
-            onClick={() => onChange({ ...layout, oled: !layout.oled })}
-          >
-            <span className={`sc-drawer-toggle ${layout.oled ? 'is-on' : ''}`}>
-              {layout.oled ? 'ON' : 'OFF'}
-            </span>
-            <div className="sc-drawer-row-meta">
-              <span className="sc-drawer-row-label">OLED PURE BLACK</span>
-              <span className="sc-drawer-row-sub">
-                {layout.oled ? '#000000 True Black' : 'VS Code Dark Modern (#1F1F1F)'}
-              </span>
-            </div>
-          </div>
-          <div
-            className={`sc-drawer-row is-clickable ${layout.burnInGuard ? 'is-on' : ''}`}
-            onClick={() => onChange({ ...layout, burnInGuard: !layout.burnInGuard })}
-          >
-            <span className={`sc-drawer-toggle ${layout.burnInGuard ? 'is-on' : ''}`}>
-              {layout.burnInGuard ? 'ON' : 'OFF'}
-            </span>
-            <div className="sc-drawer-row-meta">
-              <span className="sc-drawer-row-label">OLED BURN-IN GUARD</span>
-              <span className="sc-drawer-row-sub">
-                {layout.burnInGuard ? 'Pixel shift ±4px / 45s + soft dim' : 'Off'}
-              </span>
-            </div>
-          </div>
-          <div className={`sc-drawer-row ${layout.safeInset > 0 ? 'is-on' : ''}`}>
-            <div className="sc-drawer-row-meta">
-              <span className="sc-drawer-row-label">FULLSCREEN SAFE INSET</span>
-              <span className="sc-drawer-row-sub">
-                {layout.safeInset === 0
-                  ? '0px (CSS env safe-area only)'
-                  : `${layout.safeInset}px edge inset (0-120)`}
-              </span>
-            </div>
-            <div className="sc-drawer-seg" onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                aria-label="Decrease safe inset"
-                onClick={() =>
-                  onChange({ ...layout, safeInset: Math.max(0, layout.safeInset - 2) })
-                }
-              >
-                -
-              </button>
-              <input
-                className="sc-drawer-num"
-                type="number"
-                inputMode="numeric"
-                min={0}
-                max={120}
-                value={layout.safeInset}
-                aria-label="Fullscreen safe inset in pixels"
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  onChange({
-                    ...layout,
-                    safeInset: Number.isNaN(v) ? 0 : Math.max(0, Math.min(120, v)),
-                  });
-                }}
-              />
-              <button
-                type="button"
-                aria-label="Increase safe inset"
-                onClick={() =>
-                  onChange({ ...layout, safeInset: Math.min(120, layout.safeInset + 2) })
-                }
-              >
-                +
-              </button>
-            </div>
-          </div>
-          <div
-            className={`sc-drawer-row is-clickable ${layout.centerMode !== 'single' ? 'is-on' : ''}`}
-            onClick={() => {
-              const next: CenterLayoutMode =
-                layout.centerMode === 'auto'
-                  ? 'grid'
-                  : layout.centerMode === 'grid'
-                    ? 'single'
-                    : 'auto';
-              onChange({ ...layout, centerMode: next });
-            }}
-          >
-            <div className="sc-drawer-row-meta">
-              <span className="sc-drawer-row-label">CENTER VIEW MODE</span>
-              <span className="sc-drawer-row-sub">
-                {layout.centerMode === 'auto'
-                  ? 'Auto grid on large screens, single on phone'
-                  : layout.centerMode === 'grid'
-                    ? 'Multi-pane dashboard grid'
-                    : 'Single sliding tab view'}
-              </span>
-            </div>
-            <div className="sc-drawer-seg" onClick={(e) => e.stopPropagation()}>
-              {(
-                [
-                  ['auto', 'AUTO'],
-                  ['single', '1X'],
-                  ['grid', 'GRID'],
-                ] as const
-              ).map(([mode, lbl]) => (
-                <button
-                  key={mode}
-                  className={layout.centerMode === mode ? 'is-on' : ''}
-                  onClick={() => onChange({ ...layout, centerMode: mode })}
-                >
-                  {lbl}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div
-            className={`sc-drawer-row is-clickable ${layout.keepAwake !== 'off' ? 'is-on' : ''}`}
-            onClick={() => {
-              const next: KeepAwakeMode =
-                layout.keepAwake === 'off'
-                  ? 'video'
-                  : layout.keepAwake === 'video'
-                    ? 'wakelock'
-                    : 'off';
-              onChange({ ...layout, keepAwake: next });
-            }}
-          >
-            <div className="sc-drawer-row-meta">
-              <span className="sc-drawer-row-label">KEEP SCREEN AWAKE</span>
-              <span className="sc-drawer-row-sub">{keepAwakeStatus.note}</span>
-            </div>
-            <div className="sc-drawer-seg" onClick={(e) => e.stopPropagation()}>
-              {(
-                [
-                  ['off', 'OFF'],
-                  ['wakelock', 'WAKE'],
-                  ['video', 'VIDEO'],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  className={layout.keepAwake === mode ? 'is-on' : ''}
-                  onClick={() => onChange({ ...layout, keepAwake: mode })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* BACKGROUND SERVICES */}
-        {allBackgrounds.length > 0 && (
+        <div className="sc-drawer-body">
+          {/* DISPLAY */}
           <section className="sc-drawer-sec">
-            <div className="sc-drawer-sec-title">BACKGROUND SERVICES</div>
-            {allBackgrounds.map((bg) => {
-              const bgOn = layout.backgrounds.includes(bg.pluginId);
-              const visibleUiCount = countVisibleSlotsForPlugin(bg.pluginId);
-              const statusText = bgOn
-                ? visibleUiCount > 0
-                  ? `BG ON · UI VISIBLE (${visibleUiCount})`
-                  : 'BG ON · UI HIDDEN (HEADLESS)'
-                : visibleUiCount > 0
-                  ? `BG OFF · UI ONLY (${visibleUiCount})`
-                  : 'STOPPED (BG + UI OFF)';
+            <div className="sc-drawer-sec-title">
+              <span>Display</span>
+              <span className="sc-drawer-sec-code">DISPLAY</span>
+            </div>
+
+            <div className={`sc-drawer-row ${layout.oled ? 'is-on' : ''}`}>
+              <div className="sc-drawer-row-meta">
+                <span className="sc-drawer-row-label">OLED Pure Black</span>
+                <span className="sc-drawer-row-sub">
+                  {layout.oled ? '#000000 true black' : 'Dark Modern (#1F1F1F)'}
+                </span>
+              </div>
+              <div className="sc-drawer-row-ctl">
+                <Toggle
+                  checked={layout.oled}
+                  label="OLED Pure Black"
+                  onChange={(oled) => onChange({ ...layout, oled })}
+                />
+              </div>
+            </div>
+
+            <div className={`sc-drawer-row ${layout.burnInGuard ? 'is-on' : ''}`}>
+              <div className="sc-drawer-row-meta">
+                <span className="sc-drawer-row-label">OLED Burn-in Guard</span>
+                <span className="sc-drawer-row-sub">
+                  {layout.burnInGuard ? 'Shift ±4px every 45s & dim' : 'Off'}
+                </span>
+              </div>
+              <div className="sc-drawer-row-ctl">
+                <Toggle
+                  checked={layout.burnInGuard}
+                  label="OLED Burn-in Guard"
+                  onChange={(burnInGuard) => onChange({ ...layout, burnInGuard })}
+                />
+              </div>
+            </div>
+
+            <div className={`sc-drawer-row ${layout.safeInset > 0 ? 'is-on' : ''}`}>
+              <div className="sc-drawer-row-meta">
+                <span className="sc-drawer-row-label">Fullscreen Safe Inset</span>
+                <span className="sc-drawer-row-sub">
+                  {layout.safeInset === 0 ? 'System safe-area only' : `${layout.safeInset}px edge inset (0–120)`}
+                </span>
+              </div>
+              <div className="sc-drawer-row-ctl">
+                <IconBtn
+                  icon="minus"
+                  label="Decrease safe inset"
+                  onClick={() => onChange({ ...layout, safeInset: Math.max(0, layout.safeInset - 2) })}
+                />
+                <input
+                  className="sc-drawer-num"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={120}
+                  value={layout.safeInset}
+                  aria-label="Fullscreen safe inset in pixels"
+                  onChange={(e) => {
+                    const v = parseInt(e.target.value, 10);
+                    onChange({
+                      ...layout,
+                      safeInset: Number.isNaN(v) ? 0 : Math.max(0, Math.min(120, v)),
+                    });
+                  }}
+                />
+                <IconBtn
+                  icon="plus"
+                  label="Increase safe inset"
+                  onClick={() => onChange({ ...layout, safeInset: Math.min(120, layout.safeInset + 2) })}
+                />
+              </div>
+            </div>
+
+            <div className={`sc-drawer-row ${layout.centerMode !== 'single' ? 'is-on' : ''}`}>
+              <div className="sc-drawer-row-meta">
+                <span className="sc-drawer-row-label">Center View Mode</span>
+                <span className="sc-drawer-row-sub">
+                  {layout.centerMode === 'auto'
+                    ? 'Auto grid on wide screens, single on phone'
+                    : layout.centerMode === 'grid'
+                      ? 'Multi-pane dashboard grid'
+                      : 'Single sliding view'}
+                </span>
+              </div>
+              <div className="sc-drawer-row-ctl">
+                <Seg<CenterLayoutMode>
+                  label="Center view mode"
+                  value={layout.centerMode}
+                  options={[
+                    ['auto', 'Auto'],
+                    ['single', '1x'],
+                    ['grid', 'Grid'],
+                  ]}
+                  onChange={(centerMode) => onChange({ ...layout, centerMode })}
+                />
+              </div>
+            </div>
+
+            <div className={`sc-drawer-row ${layout.keepAwake !== 'off' ? 'is-on' : ''}`}>
+              <div className="sc-drawer-row-meta">
+                <span className="sc-drawer-row-label">Keep Screen Awake</span>
+                <span className="sc-drawer-row-sub">{keepAwakeStatus.note}</span>
+              </div>
+              <div className="sc-drawer-row-ctl">
+                <Seg<KeepAwakeMode>
+                  label="Keep screen awake mode"
+                  value={layout.keepAwake}
+                  options={[
+                    ['off', 'Off'],
+                    ['wakelock', 'Wake'],
+                    ['video', 'Video'],
+                  ]}
+                  onChange={(keepAwake) => onChange({ ...layout, keepAwake })}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* BACKGROUND SERVICES */}
+          {allBackgrounds.length > 0 && (
+            <section className="sc-drawer-sec">
+              <div className="sc-drawer-sec-title">
+                <span>Background Services</span>
+                <span className="sc-drawer-sec-code">BG</span>
+              </div>
+              {allBackgrounds.map((bg) => {
+                const bgOn = layout.backgrounds.includes(bg.pluginId);
+                const visibleUiCount = countVisibleSlotsForPlugin(bg.pluginId);
+                const statusText = bgOn
+                  ? visibleUiCount > 0
+                    ? `BG on · ${visibleUiCount} UI visible`
+                    : 'BG on · Headless'
+                  : visibleUiCount > 0
+                    ? `BG off · ${visibleUiCount} UI only`
+                    : 'Stopped';
+                return (
+                  <div key={bg.pluginId} className={`sc-drawer-row ${bgOn ? 'is-on' : ''}`}>
+                    <div className="sc-drawer-row-meta">
+                      <span className="sc-drawer-row-label">{bg.label}</span>
+                      <span className="sc-drawer-row-sub">
+                        {statusText}
+                        {bg.description ? ` · ${bg.description}` : ''}
+                      </span>
+                    </div>
+                    <div className="sc-drawer-row-ctl">
+                      {visibleUiCount > 0 && (
+                        <Btn
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => hidePluginForeground(bg.pluginId)}
+                        >
+                          Hide UI
+                        </Btn>
+                      )}
+                      {(bgOn || visibleUiCount > 0) && (
+                        <ConfirmBtn
+                          size="sm"
+                          variant="ghost"
+                          confirmLabel="Confirm"
+                          onConfirm={() => stopPluginCompletely(bg.pluginId)}
+                        >
+                          Stop All
+                        </ConfirmBtn>
+                      )}
+                      <Toggle
+                        checked={bgOn}
+                        label={bg.label}
+                        onChange={(next) => toggleBackground(bg.pluginId, next)}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+          )}
+
+          {renderSortableSection('Center Stage (Left Rail)', 'CENTER', 'center', centerSplit)}
+          {renderSortableSection('Right Rail (Quick Actions)', 'RIGHT', 'right', rightSplit)}
+
+          {/* BOTTOM BAR */}
+          <section className="sc-drawer-sec">
+            <div className="sc-drawer-sec-title">
+              <span>Bottom Dock</span>
+              <span className="sc-drawer-sec-code">BOTTOM</span>
+            </div>
+            <button
+              type="button"
+              className={`sc-drawer-row ${layout.bottom === '' ? 'is-on' : ''}`}
+              onClick={() => onChange({ ...layout, bottom: '' })}
+            >
+              <span className={`sc-drawer-radio ${layout.bottom === '' ? 'is-on' : ''}`} />
+              <div className="sc-drawer-row-meta">
+                <span className="sc-drawer-row-label">Hidden</span>
+              </div>
+            </button>
+            {bottomAll.map((s) => {
+              const on = layout.bottom === s.slotId;
               return (
-                <div
-                  key={bg.pluginId}
-                  className={`sc-drawer-row is-clickable ${bgOn ? 'is-on' : ''}`}
-                  onClick={() => toggleBackground(bg.pluginId)}
+                <button
+                  key={s.slotId}
+                  type="button"
+                  className={`sc-drawer-row ${on ? 'is-on' : ''}`}
+                  onClick={() => onChange({ ...layout, bottom: s.slotId })}
                 >
-                  <span className={`sc-drawer-toggle ${bgOn ? 'is-on' : ''}`}>
-                    {bgOn ? 'ON' : 'OFF'}
-                  </span>
+                  <span className={`sc-drawer-radio ${on ? 'is-on' : ''}`} />
                   <div className="sc-drawer-row-meta">
-                    <span className="sc-drawer-row-label">{bg.label}</span>
-                    <span className="sc-drawer-row-sub">
-                      {statusText}
-                      {bg.description ? ` · ${bg.description}` : ''}
-                    </span>
+                    <span className="sc-drawer-row-label">{s.label}</span>
+                    <span className="sc-drawer-row-sub">{s.pluginName}</span>
                   </div>
-                  <div className="sc-drawer-seg" onClick={(e) => e.stopPropagation()}>
-                    {visibleUiCount > 0 && (
-                      <button
-                        type="button"
-                        title="Hide foreground UI slots while keeping background service running"
-                        onClick={() => hidePluginForeground(bg.pluginId)}
-                      >
-                        HIDE UI
-                      </button>
-                    )}
-                    {(bgOn || visibleUiCount > 0) && (
-                      <button
-                        type="button"
-                        title="Stop background service and hide all foreground UI slots"
-                        onClick={() => stopPluginCompletely(bg.pluginId)}
-                      >
-                        STOP ALL
-                      </button>
-                    )}
-                  </div>
-                </div>
+                </button>
               );
             })}
           </section>
-        )}
+        </div>
 
-        {/* CENTER STAGE */}
-        {renderSortableSection('CENTER STAGE (LEFT RAIL TABS)', 'center', centerSplit)}
-
-        {/* RIGHT RAIL */}
-        {renderSortableSection('RIGHT RAIL (QUICK ACTIONS)', 'right', rightSplit)}
-
-        {/* BOTTOM BAR */}
-        <section className="sc-drawer-sec">
-          <div className="sc-drawer-sec-title">BOTTOM BAR (SINGLE DOCK)</div>
-          <div className="sc-drawer-radio-list">
-            <button
-              className={`sc-drawer-radio ${layout.bottom === '' ? 'is-on' : ''}`}
-              onClick={() => onChange({ ...layout, bottom: '' })}
-            >
-              [ {layout.bottom === '' ? 'X' : ' '} ] HIDDEN
-            </button>
-            {bottomAll.map((s) => (
-              <button
-                key={s.slotId}
-                className={`sc-drawer-radio ${layout.bottom === s.slotId ? 'is-on' : ''}`}
-                onClick={() => onChange({ ...layout, bottom: s.slotId })}
-              >
-                [ {layout.bottom === s.slotId ? 'X' : ' '} ] {s.label} — {s.pluginName}
-              </button>
-            ))}
-          </div>
-        </section>
-      </div>
-
-      <div className="sc-drawer-footer">
-        <button className="sc-sharp-btn" onClick={onReset}>
-          RESET DEFAULT
-        </button>
-        <button className="sc-sharp-btn is-accent" onClick={onClose}>
-          DONE
-        </button>
-      </div>
+        <div className="sc-drawer-footer">
+          <ConfirmBtn variant="secondary" confirmLabel="Tap again to reset" onConfirm={onReset}>
+            Reset Default
+          </ConfirmBtn>
+          <Btn variant="primary" onClick={onClose}>
+            Done
+          </Btn>
+        </div>
       </aside>
     </>
   );

@@ -42,21 +42,24 @@ Follow the architectural invariants and conventions below whenever modifying or 
 
 ## 2. Web UI Design Language (Strict Rules)
 
+Full specification: [`docs/design-language.md`](docs/design-language.md). Shared UI primitives live in `web/src/ui/index.tsx` and tokens in `web/src/styles.css`. Enforced on build by `bun run lint:design` (`web/scripts/check-design.ts`).
+
 The Web UI targets a **desk-side phone/tablet** (landscape primary, portrait responsive) locked to `100vw × 100dvh` (`overflow: hidden`):
 
 - **Zero rounded corners**: `border-radius: 0 !important` globally. Never introduce rounded pills, circles, or rounded cards.
-- **No opacity/fade animations**: All transitions must use geometric motion (`transform: translateX/Y/3d`, sliding tracks, drawer reveals, wipe bars).
+- **No opacity/fade animations**: All transitions must use geometric motion (`transform: translateX/Y/3d`, sliding tracks, drawer reveals, wipe bars) with the 3 standard durations (`--dur-press: 80ms`, `--dur-state: 160ms`, `--dur-view: 240ms`).
 - **4-Zone Grid Layout** (`web/src/styles.css`):
-  - `left` (`--rail-w: 64px`): Center view switcher + HUB/PC square LEDs + `EDIT` / `FULL` buttons.
-  - `center`: Vertical sliding track (`translateY`) switching active `center` slot views.
-  - `right` (`--right-w: 132px`, spans full height top-to-bottom): Compact stacked tiles (`height: var(--dock-h)` = `64px` each) for quick actions or dense readouts.
-  - `bottom` (`--dock-h: 64px`, ends at the left edge of `right` rail): Persistent single-slot dock; left artwork/icon block MUST align pixel-for-pixel with `--rail-w`, and dock buttons must be exact 1:1 squares with `padding: 0`.
-- **Theme System**:
-  - Default: **VS Code Dark Modern** (`--bg: #1f1f1f`, `--panel: #181818`, `--panel-2: #2a2d2e`, `--line: #2b2b2b`, `--text: #cccccc`, `--accent: #0078d4`).
+  - `left` (`--rail-w: 64px`): Center view switcher + HUB/PC square `<Led>` indicators + `EDIT` / `FULL` tools (`--hit: 44px`).
+  - `center`: Vertical sliding track (`translateY`) with right-edge pager ticks (`.sc-center-pager`), or multi-pane dashboard grid on wide screens.
+  - `right` (`--right-w: 132px`, spans full height top-to-bottom): Compact stacked tiles (`height: var(--dock-h)` = `64px` each) — either readout-type (`<Tile>`) or control-only (no narrow nav headers).
+  - `bottom` (`--dock-h: 64px`, ends at the left edge of `right` rail): Persistent single-slot dock; left artwork/icon block MUST align pixel-for-pixel with `--rail-w`, and dock buttons (`<IconBtn fill />`) must be exact 1:1 squares.
+- **Tokens & Theme System**:
+  - Default: **VS Code Dark Modern** (`--bg: #1f1f1f`, `--panel: #181818`, `--raised: #2a2d2e`, `--sunken: #141414`, `--press: #37373d`, `--line: #2b2b2b`, `--line-strong: #454545`, `--text: #cccccc`, `--text-muted: #9d9d9d`, `--accent: #0078d4`, `--accent-text: #4daafc`, `--danger-text: #ff6b6b`).
   - OLED Mode (`:root[data-theme='oled']`): Pure `#000000` backgrounds.
-  - OLED Burn-In Guard (`layout.burnInGuard`): Periodic `±4px` `translate3d` pixel shift + `brightness(0.78)` on `.sc-deck`. Because `.sc-deck` is transformed, NEVER place `position: fixed` drawers/modals inside `.sc-deck` or plugin widgets — mount overlays as siblings of `.sc-deck` inside `.sc-viewport` (like `LayoutDrawer`).
-  - Fullscreen Safe Area (`.sc-viewport` + `layout.safeInset`): Uses `env(safe-area-inset-*)` plus optional `12px`/`20px` inset for rounded-corner Android phones.
-  - Always use CSS variables (`--bg`, `--panel`, `--panel-2`, `--line`, `--text`, `--accent`, etc.) so new plugins automatically support both Dark Modern and OLED modes.
+  - **No hardcoded hex colors** outside `:root` in CSS or in plugin TSX; **minimum font size `11px`** (`--fs-cap`); **minimum hit target `44×44px`** (`--hit`); use `--data-fps/cpu/gpu/ram` for telemetry charts/labels (never mix with signal colors).
+  - **Five semantic tones** (`live`, `ok`, `attn`, `bad`, `idle`) encoded by color + LED shape + concise English label. Offline/idle are `idle` (never red or green).
+  - **OLED Burn-In Guard** (`layout.burnInGuard`): Periodic `±4px` `translate3d` pixel shift + `brightness(0.78)` on `.sc-deck`. Because `.sc-deck` is transformed, NEVER place `position: fixed` overlays inside `.sc-deck` or plugin widgets — mount overlays as siblings of `.sc-deck` inside `.sc-viewport`.
+  - **Co-located plugin CSS**: Each plugin keeps layout-only CSS in `plugins/<id>/web/style.css` (imported by `index.tsx`) and reuses `web/src/ui` primitives (`ViewHeader`, `Badge`, `Count`, `Led`, `Btn`, `IconBtn`, `ConfirmBtn`, `Toggle`, `Seg`, `Tile`, `EmptyState`, `Bar`, `Icon`, `useAction`).
 - **SVG Charts**: Always add `vectorEffect="non-scaling-stroke"` on `<polyline>` / `<line>` when using `preserveAspectRatio="none"` so diagonal strokes never stretch.
 
 ---

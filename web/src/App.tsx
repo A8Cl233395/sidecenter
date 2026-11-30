@@ -6,6 +6,7 @@ import { useSideCenter } from './sdk/client';
 import { useKeepAwake } from './sdk/keepAwake';
 import { buildDefaultLayout, loadLayout, resolveAllBackgrounds, resolveAllSlots, saveLayout } from './sdk/layout';
 import type { LayoutConfig } from './sdk/types';
+import { Btn, EmptyState, Icon, Led } from './ui';
 
 const PIXEL_SHIFT_PATH: ReadonlyArray<readonly [number, number]> = [
   [0, 0],
@@ -106,7 +107,6 @@ export const App: React.FC = () => {
         return next;
       });
     } else {
-      // Display temporarily without enabling in layout.center; disappears on tab switch.
       setTransientCenter(resolved.slotId);
     }
   };
@@ -206,7 +206,7 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className={`sc-viewport ${layout.safeInset > 0 ? 'has-inset' : ''}`}
+      className="sc-viewport"
       style={{ '--safe-min': `${layout.safeInset}px` } as React.CSSProperties}
     >
       <div
@@ -217,100 +217,149 @@ export const App: React.FC = () => {
             : undefined
         }
       >
-      {/* LEFT RAIL: View Switcher + System Status + Edit Trigger */}
-      <nav className="sc-left-rail" aria-label="Main view switcher">
-        <div className="sc-rail-leds" title={`Hub: ${hubConnected ? 'OK' : 'OFF'} | PC: ${pcConnected ? 'OK' : 'OFF'}`}>
-          <div className="sc-led-row">
-            <span className={`sc-led ${hubConnected ? 'is-ok' : 'is-warn'}`} />
-            <span>HUB</span>
-          </div>
-          <div className="sc-led-row">
-            <span className={`sc-led ${pcConnected ? 'is-ok' : 'is-off'}`} />
-            <span>PC</span>
-          </div>
-        </div>
-
-        <div className="sc-rail-tabs">
-          {centerSlots.map((slot, idx) => {
-            const isActive = idx === activeIdx;
-            const isTransient = slot.slotId === activeTransient;
-            return (
-              <button
-                key={slot.slotId}
-                className={`sc-rail-tab ${isActive ? 'is-active' : ''} ${isTransient ? 'is-transient' : ''}`}
-                onClick={() => selectCenterTab(slot.slotId)}
-                title={isTransient ? `${slot.label} (Temporary)` : slot.label}
-              >
-                <span className="sc-rail-tab-code">{slot.shortCode}</span>
-                <span className="sc-rail-tab-label">{slot.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="sc-rail-tools">
-          <button
-            className={`sc-rail-tool ${drawerOpen ? 'is-active' : ''}`}
-            onClick={() => setDrawerOpen((v) => !v)}
+        {/* LEFT RAIL */}
+        <nav className="sc-left-rail" aria-label="Main view switcher">
+          <div
+            className="sc-rail-leds"
+            title={`HUB: ${hubConnected ? 'Online' : 'Reconnecting'} · PC: ${pcConnected ? 'Online' : 'Offline'}`}
           >
-            EDIT
-          </button>
-          <button className="sc-rail-tool" onClick={toggleFullscreen}>
-            FULL
-          </button>
-        </div>
-      </nav>
-
-      {/* CENTER STAGE: Sliding Viewport (No Fade) */}
-      <main
-        className="sc-center-stage"
-        onTouchStart={handleStageTouchStart}
-        onTouchEnd={handleStageTouchEnd}
-        onTouchCancel={() => {
-          swipeRef.current = null;
-        }}
-      >
-        {centerSlots.length === 0 ? (
-          <div className="sc-center-empty">
-            <div className="sc-tag">CENTER // EMPTY</div>
-            <div className="sc-center-empty-title">NO CENTER VIEW ENABLED</div>
-            <button className="sc-sharp-btn is-accent" onClick={() => setDrawerOpen(true)}>
-              OPEN LAYOUT EDITOR
-            </button>
+            <div className="sc-led-row">
+              <Led tone={hubConnected ? 'ok' : 'attn'} />
+              <span>HUB</span>
+            </div>
+            <div className="sc-led-row">
+              <Led tone={pcConnected ? 'ok' : 'idle'} />
+              <span>PC</span>
+            </div>
           </div>
-        ) : isGridMode ? (
-          <div className="sc-center-grid" data-count={centerSlots.length}>
+
+          <div className="sc-rail-tabs">
             {centerSlots.map((slot, idx) => {
-              const Comp = slot.Component;
-              const isFocused = idx === activeIdx;
+              const isActive = idx === activeIdx;
+              const isTransient = slot.slotId === activeTransient;
               return (
-                <section
+                <button
                   key={slot.slotId}
-                  className={`sc-grid-pane ${isFocused ? 'is-focused' : ''}`}
-                  onPointerDown={() => {
-                    if (!isFocused) selectCenterTab(slot.slotId);
-                  }}
+                  type="button"
+                  className={`sc-rail-tab ${isActive ? 'is-active' : ''} ${isTransient ? 'is-transient' : ''}`}
+                  onClick={() => selectCenterTab(slot.slotId)}
+                  aria-current={isActive ? 'page' : undefined}
+                  title={isTransient ? `${slot.label} (Temporary)` : slot.label}
                 >
-                  <Comp
-                    state={states[slot.pluginId]}
-                    pcConnected={pcConnected}
-                    hubConnected={hubConnected}
-                    invoke={(action, payload) => invokeAction(slot.pluginId, action, payload)}
-                    navigate={navigateToSlot}
-                  />
-                </section>
+                  {isTransient && <span className="sc-rail-tab-temp">TEMP</span>}
+                  {slot.icon ? (
+                    <Icon name={slot.icon} size={22} className="sc-rail-tab-icon" />
+                  ) : (
+                    <span className="sc-rail-tab-code">{slot.shortCode}</span>
+                  )}
+                  <span className="sc-rail-tab-label">{slot.label}</span>
+                </button>
               );
             })}
           </div>
-        ) : (
-          <div
-            className="sc-center-track"
-            style={{ transform: `translateY(-${activeIdx * 100}%)` }}
-          >
-            {centerSlots.map((slot) => {
+
+          <div className="sc-rail-tools">
+            <button
+              type="button"
+              className={`sc-rail-tool ${drawerOpen ? 'is-active' : ''}`}
+              onClick={() => setDrawerOpen((v) => !v)}
+            >
+              EDIT
+            </button>
+            <button type="button" className="sc-rail-tool" onClick={toggleFullscreen}>
+              FULL
+            </button>
+          </div>
+        </nav>
+
+        {/* CENTER STAGE */}
+        <main
+          className="sc-center-stage"
+          onTouchStart={handleStageTouchStart}
+          onTouchEnd={handleStageTouchEnd}
+          onTouchCancel={() => {
+            swipeRef.current = null;
+          }}
+        >
+          {centerSlots.length === 0 ? (
+            <div className="sc-center-empty">
+              <EmptyState
+                kicker="CENTER"
+                title="No center views enabled"
+                hint="Open layout settings to enable views for the center stage."
+                action={
+                  <Btn variant="primary" onClick={() => setDrawerOpen(true)}>
+                    Open Layout
+                  </Btn>
+                }
+              />
+            </div>
+          ) : isGridMode ? (
+            <div className="sc-center-grid" data-count={centerSlots.length}>
+              {centerSlots.map((slot, idx) => {
+                const Comp = slot.Component;
+                const isFocused = idx === activeIdx;
+                return (
+                  <section
+                    key={slot.slotId}
+                    className={`sc-grid-pane ${isFocused ? 'is-focused' : ''}`}
+                    onPointerDown={() => {
+                      if (!isFocused) selectCenterTab(slot.slotId);
+                    }}
+                  >
+                    <Comp
+                      state={states[slot.pluginId]}
+                      pcConnected={pcConnected}
+                      hubConnected={hubConnected}
+                      invoke={(action, payload) => invokeAction(slot.pluginId, action, payload)}
+                      navigate={navigateToSlot}
+                    />
+                  </section>
+                );
+              })}
+            </div>
+          ) : (
+            <>
+              <div
+                className="sc-center-track"
+                style={{ transform: `translateY(-${activeIdx * 100}%)` }}
+              >
+                {centerSlots.map((slot) => {
+                  const Comp = slot.Component;
+                  return (
+                    <div key={slot.slotId} className="sc-center-slide">
+                      <Comp
+                        state={states[slot.pluginId]}
+                        pcConnected={pcConnected}
+                        hubConnected={hubConnected}
+                        invoke={(action, payload) => invokeAction(slot.pluginId, action, payload)}
+                        navigate={navigateToSlot}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+              {centerSlots.length > 1 && (
+                <div className="sc-center-pager" aria-hidden="true">
+                  {centerSlots.map((slot, idx) => (
+                    <span
+                      key={slot.slotId}
+                      className={`sc-center-pager-tick ${idx === activeIdx ? 'is-active' : ''}`}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </main>
+
+        {/* RIGHT RAIL */}
+        {rightSlots.length > 0 && (
+          <aside className="sc-right-rail" aria-label="Quick actions and readouts">
+            {rightSlots.map((slot) => {
               const Comp = slot.Component;
               return (
-                <div key={slot.slotId} className="sc-center-slide">
+                <div key={slot.slotId} className="sc-right-slot">
                   <Comp
                     state={states[slot.pluginId]}
                     pcConnected={pcConnected}
@@ -321,50 +370,29 @@ export const App: React.FC = () => {
                 </div>
               );
             })}
-          </div>
+          </aside>
         )}
-      </main>
 
-      {/* RIGHT RAIL: Quick Actions & Compact Readouts */}
-      {rightSlots.length > 0 && (
-        <aside className="sc-right-rail" aria-label="Quick actions">
-          {rightSlots.map((slot) => {
-            const Comp = slot.Component;
-            return (
-              <div key={slot.slotId} className="sc-right-slot">
-                <Comp
-                  state={states[slot.pluginId]}
-                  pcConnected={pcConnected}
-                  hubConnected={hubConnected}
-                  invoke={(action, payload) => invokeAction(slot.pluginId, action, payload)}
-                  navigate={navigateToSlot}
-                />
-              </div>
-            );
-          })}
-        </aside>
-      )}
-
-      {/* BOTTOM BAR: Persistent Dock (slides away smoothly when its plugin is shown in center stage) */}
-      {bottomSlot && (
-        <footer
-          className={`sc-bottom-bar ${bottomHiddenByCenter ? 'is-collapsed' : ''}`}
-          aria-hidden={bottomHiddenByCenter || undefined}
-        >
-          <div className="sc-bottom-inner">
-            <bottomSlot.Component
-              state={states[bottomSlot.pluginId]}
-              pcConnected={pcConnected}
-              hubConnected={hubConnected}
-              invoke={(action, payload) => invokeAction(bottomSlot.pluginId, action, payload)}
-              navigate={navigateToSlot}
-            />
-          </div>
-        </footer>
-      )}
+        {/* BOTTOM DOCK */}
+        {bottomSlot && (
+          <footer
+            className={`sc-bottom-bar ${bottomHiddenByCenter ? 'is-collapsed' : ''}`}
+            aria-hidden={bottomHiddenByCenter || undefined}
+          >
+            <div className="sc-bottom-inner">
+              <bottomSlot.Component
+                state={states[bottomSlot.pluginId]}
+                pcConnected={pcConnected}
+                hubConnected={hubConnected}
+                invoke={(action, payload) => invokeAction(bottomSlot.pluginId, action, payload)}
+                navigate={navigateToSlot}
+              />
+            </div>
+          </footer>
+        )}
       </div>
 
-      {/* BACKGROUND PLUGINS (mounted outside .sc-deck so fixed overlays ignore burnInGuard transform) */}
+      {/* BACKGROUND PLUGINS */}
       {activeBackgrounds.map((bg) => {
         const Comp = bg.Component;
         return (
@@ -379,7 +407,7 @@ export const App: React.FC = () => {
         );
       })}
 
-      {/* SLIDING NOTIFICATION POPUP STACK */}
+      {/* NOTIFICATIONS (tiered: top banner / centered modal) */}
       <NotifyStack
         items={notifications}
         onDismiss={dismissNotification}
@@ -387,7 +415,7 @@ export const App: React.FC = () => {
         onNavigate={navigateToSlot}
       />
 
-      {/* SLIDING LAYOUT EDITOR DRAWER */}
+      {/* LAYOUT EDITOR DRAWER */}
       <LayoutDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}

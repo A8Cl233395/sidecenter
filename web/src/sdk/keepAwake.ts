@@ -16,7 +16,7 @@ const BLANK_MP4_DATA_URI =
 export function useKeepAwake(mode: KeepAwakeMode): KeepAwakeStatus {
   const [status, setStatus] = useState<KeepAwakeStatus>(() => ({
     active: false,
-    note: mode === 'off' ? 'Off' : 'Initializing...',
+    note: mode === 'off' ? 'Off' : 'Initializing…',
   }));
 
   useEffect(() => {
@@ -30,7 +30,7 @@ export function useKeepAwake(mode: KeepAwakeMode): KeepAwakeStatus {
     if (mode === 'wakelock') {
       const wl = navigator.wakeLock;
       if (!wl || typeof wl.request !== 'function') {
-        setStatus({ active: false, note: 'Unavailable (requires HTTPS / Chrome flag)' });
+        setStatus({ active: false, note: 'Unavailable (requires HTTPS or Chrome flag)' });
         return;
       }
 
@@ -46,7 +46,7 @@ export function useKeepAwake(mode: KeepAwakeMode): KeepAwakeStatus {
             return;
           }
           sentinel = lock;
-          setStatus({ active: true, note: 'Wake Lock API active' });
+          setStatus({ active: true, note: 'Wake Lock active' });
           lock.addEventListener('release', () => {
             if (!cancelled && sentinel === lock) {
               sentinel = null;

@@ -1,0 +1,209 @@
+.sc-perf-lbl {
+  font-family: var(--mono);
+  font-weight: 700;
+  letter-spacing: var(--ls-cap);
+}
+
+.sc-perf-lbl.is-fps { color: var(--data-fps); }
+.sc-perf-lbl.is-cpu { color: var(--data-cpu); }
+.sc-perf-lbl.is-gpu { color: var(--data-gpu); }
+.sc-perf-lbl.is-ram { color: var(--data-ram); }
+
+.sc-perf-low { color: var(--danger-text); font-weight: 700; }
+.sc-perf-hi  { color: var(--text); font-weight: 600; }
+.sc-perf-val { color: var(--text-strong); font-weight: 700; }
+.sc-perf-dim { color: var(--text-muted); }
+
+.sc-perf-center {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.sc-perf-gpu-name {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-perf-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.sc-perf-cell {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 10px var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sc-perf-cell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+
+.sc-perf-sub {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-perf-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-perf-big {
+  font-size: var(--fs-num-m);
+  font-weight: 700;
+  color: var(--text-strong);
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.sc-grid-pane .sc-perf-big {
+  font-size: var(--fs-h);
+}
+
+.sc-perf-big small {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-left: 2px;
+}
+
+.sc-perf-sub-hi {
+  font-family: var(--mono);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.sc-perf-bar-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sc-spark {
+  flex: 1;
+  min-height: 36px;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.sc-spark-empty {
+  flex: 1;
+  min-height: 36px;
+  border-bottom: 1px dashed var(--line-strong);
+}
+
+/* —— Right rail readout tile —— */
+.sc-right-perf {
+  width: 100%;
+  height: 100%;
+  padding: var(--sp-1) 10px;
+  border: none;
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: var(--fs-cap);
+  line-height: var(--lh-cap);
+  font-variant-numeric: tabular-nums;
+  transition: transform var(--dur-press) linear;
+}
+
+.sc-right-perf:active {
+  background: var(--press);
+  transform: translateY(1px);
+}
+
+.sc-rp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+}
+
+.sc-rp-val {
+  color: var(--text-strong);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* —— Bottom ribbon —— */
+.sc-bottom-perf {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--sp-3);
+  overflow-x: auto;
+}
+
+.sc-bottom-perf:active {
+  background: var(--press);
+}
+
+.sc-perf-ribbon {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sc-perf-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sc-perf-sep {
+  color: var(--text-faint);
+}

@@ -1,0 +1,75 @@
+.sc-replay-tile {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: var(--sp-2) 10px;
+  border: none;
+  border-left: var(--stripe) solid var(--danger);
+  background: var(--danger-surface);
+  color: var(--text-strong);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform var(--dur-press) linear;
+}
+
+.sc-replay-tile:active:not(:disabled) {
+  background: var(--press);
+  transform: translateY(1px);
+}
+
+.sc-replay-tile:disabled {
+  border-left-color: var(--line-strong);
+  background: var(--panel);
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+
+.sc-replay-content {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.sc-replay-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sc-replay-icon {
+  color: var(--danger);
+}
+
+.sc-replay-tile:disabled .sc-replay-icon {
+  color: var(--text-disabled);
+}
+
+.sc-replay-tile[data-result] .sc-replay-icon,
+.sc-replay-tile[data-result] .sc-replay-sub {
+  color: var(--on-signal);
+}
+
+.sc-replay-label {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-replay-sub {
+  font-family: var(--mono);
+  font-size: var(--fs-cap);
+  line-height: var(--lh-cap);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

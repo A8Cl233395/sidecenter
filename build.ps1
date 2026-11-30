@@ -40,6 +40,8 @@ if (-not $SkipWeb) {
             bun install
             if ($LASTEXITCODE -ne 0) { throw "bun install failed" }
         }
+        bun run lint:design
+        if ($LASTEXITCODE -ne 0) { throw "design lint failed" }
         bun run build
         if ($LASTEXITCODE -ne 0) { throw "web build failed" }
     } finally {

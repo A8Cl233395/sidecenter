@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { NotificationItem, NotifyAction } from '../sdk/types';
+import { Btn, IconBtn, type Tone } from '../ui';
 
 interface NotifyStackProps {
   items: NotificationItem[];
@@ -10,6 +11,19 @@ interface NotifyStackProps {
 
 const DEFAULT_DURATION_MS = 6000;
 const EXIT_ANIM_MS = 180;
+
+function levelToTone(level?: string): Tone {
+  switch (level) {
+    case 'ok':
+      return 'ok';
+    case 'warn':
+      return 'attn';
+    case 'danger':
+      return 'bad';
+    default:
+      return 'live';
+  }
+}
 
 const NotifyCard: React.FC<{
   item: NotificationItem;
@@ -51,21 +65,23 @@ const NotifyCard: React.FC<{
     closeWithSlide();
   };
 
-  const level = item.level || 'info';
+  const tone = levelToTone(item.level);
   const clickable = Boolean(
     item.click && ((item.click.plugin && item.click.action) || item.click.navigateSlot)
   );
   const clickHint =
     item.click?.navigateSlot && !(item.click.plugin && item.click.action)
-      ? 'TAP TO VIEW →'
-      : 'TAP TO OPEN ON PC ↗';
+      ? 'Tap to view ›'
+      : 'Tap to open on PC ↗';
   const timeStr = item.ts
     ? new Date(item.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
     : '';
+  const sourceLabel = (item.source || item.plugin || 'SYSTEM').toUpperCase();
 
   return (
     <div
-      className={`sc-notify-card is-${level} ${clickable ? 'is-clickable' : ''} ${exiting ? 'is-exiting' : ''}`}
+      className={`sc-notify-card ${clickable ? 'is-clickable' : ''} ${exiting ? 'is-exiting' : ''}`}
+      data-tone={tone}
       role={clickable ? 'button' : 'status'}
       tabIndex={clickable ? 0 : undefined}
       onClick={() => {
@@ -80,37 +96,28 @@ const NotifyCard: React.FC<{
     >
       <div className="sc-notify-head">
         <div className="sc-notify-meta">
-          <span className="sc-notify-source">{(item.source || item.plugin || 'SYSTEM').toUpperCase()}</span>
+          <span className="sc-notify-source">{sourceLabel}</span>
           {timeStr && <span className="sc-notify-time">{timeStr}</span>}
         </div>
-        <button
-          type="button"
-          className="sc-notify-close"
-          aria-label="Dismiss notification"
-          onClick={(e) => {
-            e.stopPropagation();
-            closeWithSlide();
-          }}
-        >
-          ×
-        </button>
+        <div onClick={(e) => e.stopPropagation()}>
+          <IconBtn icon="close" label="Dismiss notification" onClick={closeWithSlide} />
+        </div>
       </div>
 
       {item.title && <div className="sc-notify-title">{item.title}</div>}
       {item.body && <div className="sc-notify-body">{item.body}</div>}
 
-      {(item.actions && item.actions.length > 0) ? (
+      {item.actions && item.actions.length > 0 ? (
         <div className="sc-notify-actions" onClick={(e) => e.stopPropagation()}>
           {item.actions.map((act, idx) => (
-            <button
+            <Btn
               key={`${act.action || act.navigateSlot || 'act'}-${idx}`}
-              type="button"
-              className="sc-notify-act-btn"
+              variant={idx === 0 ? 'primary' : 'secondary'}
               disabled={busy}
               onClick={() => runAction(act)}
             >
               {act.label || act.action || act.navigateSlot}
-            </button>
+            </Btn>
           ))}
         </div>
       ) : clickable ? (
@@ -121,10 +128,7 @@ const NotifyCard: React.FC<{
 
       {duration > 0 && (
         <div className="sc-notify-timer-track" aria-hidden="true">
-          <div
-            className="sc-notify-timer-fill"
-            style={{ animationDuration: `${duration}ms` }}
-          />
+          <div className="sc-notify-timer-fill" style={{ animationDuration: `${duration}ms` }} />
         </div>
       )}
     </div>
@@ -133,15 +137,16 @@ const NotifyCard: React.FC<{
 
 export const NotifyStack: React.FC<NotifyStackProps> = ({ items, onDismiss, onInvoke, onNavigate }) => {
   if (items.length === 0) return null;
+
   return (
     <>
       <div
         className="sc-notify-backdrop"
         aria-hidden="true"
         onClick={() => {
-          for (const item of items) {
-            onDismiss(item.id);
-          }
+          // Dismiss only the top-most card
+          const top = items[0];
+          if (top) onDismiss(top.id);
         }}
       />
       <div className="sc-notify-stack" aria-live="polite">

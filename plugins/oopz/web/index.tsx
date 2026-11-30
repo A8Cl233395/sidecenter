@@ -1,5 +1,18 @@
 import React, { useState } from 'react';
 import type { WebPlugin, WidgetProps } from '../../../web/src/sdk/types';
+import {
+  Badge,
+  Count,
+  EmptyState,
+  Icon,
+  Led,
+  PendingBar,
+  useAction,
+  ViewHeader,
+  Wipe,
+  type Tone,
+} from '../../../web/src/ui';
+import './style.css';
 
 interface OopzMember {
   uid: string;
@@ -24,25 +37,6 @@ interface OopzState {
   updatedAt?: number;
 }
 
-const MicIcon: React.FC<{ muted: boolean; size?: number }> = ({ muted, size = 22 }) => (
-  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-    <rect x="9" y="3" width="6" height="11" />
-    <path d="M5 11v1a7 7 0 0 0 14 0v-1" />
-    <line x1="12" y1="19" x2="12" y2="22" />
-    <line x1="8" y1="22" x2="16" y2="22" />
-    {muted && <line x1="3" y1="3" x2="21" y2="21" strokeWidth="2.4" />}
-  </svg>
-);
-
-const HeadphoneIcon: React.FC<{ muted: boolean; size?: number }> = ({ muted, size = 22 }) => (
-  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-    <path d="M4 13v-1a8 8 0 0 1 16 0v1" />
-    <rect x="3" y="13" width="4" height="7" />
-    <rect x="17" y="13" width="4" height="7" />
-    {muted && <line x1="3" y1="3" x2="21" y2="21" strokeWidth="2.4" />}
-  </svg>
-);
-
 function avatarInitial(name: string): string {
   const s = name.trim();
   if (!s) return '?';
@@ -58,8 +52,8 @@ const MemberAvatarImg: React.FC<{ src: string; name: string }> = ({ src, name })
 };
 
 const OopzCenterView: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, invoke }) => {
-  const [pendingMic, setPendingMic] = useState(false);
-  const [pendingHP, setPendingHP] = useState(false);
+  const micAct = useAction();
+  const hpAct = useAction();
 
   const connected = Boolean(pcConnected && state?.connected);
   const headphoneEnabled = state?.headphoneEnabled ?? true;
@@ -72,53 +66,42 @@ const OopzCenterView: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, 
   const activeNum = Math.max(state?.activeNum ?? 0, members.length);
   const extraCount = inChannel && activeNum > members.length ? activeNum - members.length : 0;
 
-  const toggleMic = async () => {
-    if (!connected || pendingMic) return;
-    setPendingMic(true);
-    try {
-      await invoke('set_mic', { enabled: !micEnabled });
-    } catch {
-      // ignore transient action errors; authoritative state arrives via PC snapshot
-    } finally {
-      setPendingMic(false);
-    }
+  const toggleMic = () => {
+    if (!connected || micAct.pending) return;
+    void micAct.run(() => invoke('set_mic', { enabled: !micEnabled }));
   };
 
-  const toggleHeadphone = async () => {
-    if (!connected || pendingHP) return;
-    setPendingHP(true);
-    try {
-      await invoke('set_headphone', { enabled: !headphoneEnabled });
-    } catch {
-      // ignore transient action errors; authoritative state arrives via PC snapshot
-    } finally {
-      setPendingHP(false);
-    }
+  const toggleHeadphone = () => {
+    if (!connected || hpAct.pending) return;
+    void hpAct.run(() => invoke('set_headphone', { enabled: !headphoneEnabled }));
   };
 
+  const statusTone: Tone = !connected ? 'idle' : inChannel ? 'ok' : 'idle';
   const statusText = !pcConnected
-    ? 'PC OFF'
+    ? 'PC offline'
     : !connected
-      ? 'OOPZ OFF'
+      ? 'Not running'
       : inChannel
-        ? 'IN VOICE'
-        : 'STANDBY';
+        ? 'In voice'
+        : 'Idle';
+
+  const micMuted = !micEnabled || micForbidden;
+  const micTone: Tone = !connected ? 'idle' : micMuted ? 'bad' : 'ok';
+  const hpTone: Tone = !connected ? 'idle' : !headphoneEnabled ? 'bad' : 'ok';
 
   return (
     <div className="sc-oopz-center">
-      <div className="sc-oopz-head">
-        <div className="sc-oopz-head-left">
-          <span className="sc-tag">OOPZ // VOICE</span>
-          <span className={`sc-state-flag ${connected ? 'is-ok' : ''}`}>{statusText}</span>
-        </div>
-        <div className="sc-oopz-head-right">
-          {inChannel ? (
-            <span className="sc-oopz-pill is-live">{activeNum} ONLINE</span>
+      <ViewHeader
+        kicker="OOPZ"
+        badge={<Badge tone={statusTone}>{statusText}</Badge>}
+        right={
+          inChannel ? (
+            <Count tone="ok" value={activeNum} label="online" />
           ) : (
-            <span className="sc-oopz-pill">NO CHANNEL</span>
-          )}
-        </div>
-      </div>
+            <Count tone="idle" label="No channel" />
+          )
+        }
+      />
 
       <div className="sc-oopz-stage">
         {inChannel ? (
@@ -126,10 +109,12 @@ const OopzCenterView: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, 
             {members.map((m) => {
               const isMuted = Boolean(m.muted || (m.isSelf && !micEnabled));
               const isSelfDeafened = Boolean(m.isSelf && !headphoneEnabled);
+              const cardTone: Tone = m.talking ? 'ok' : m.isSelf ? 'live' : 'idle';
               return (
                 <div
                   key={m.uid}
-                  className={`sc-oopz-member ${m.talking ? 'is-talking' : ''} ${m.isSelf ? 'is-self' : ''}`}
+                  className={`ui-card sc-oopz-member ${m.talking ? 'is-talking' : ''}`}
+                  data-tone={cardTone}
                 >
                   <div className="sc-oopz-avatar">
                     {m.avatar ? (
@@ -144,11 +129,25 @@ const OopzCenterView: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, 
                       {m.isSelf && <span className="sc-oopz-self-tag">YOU</span>}
                     </div>
                     <div className="sc-oopz-member-tags">
-                      {m.talking && <span className="sc-oopz-mtag is-talk">SPEAKING</span>}
-                      {isMuted && <span className="sc-oopz-mtag is-danger">已闭麦</span>}
-                      {isSelfDeafened && <span className="sc-oopz-mtag is-danger">已闭听筒</span>}
+                      {m.talking && (
+                        <span className="sc-oopz-mtag" data-tone="ok">
+                          Speaking
+                        </span>
+                      )}
+                      {isMuted && (
+                        <span className="sc-oopz-mtag" data-tone="bad">
+                          Muted
+                        </span>
+                      )}
+                      {isSelfDeafened && (
+                        <span className="sc-oopz-mtag" data-tone="bad">
+                          Deafened
+                        </span>
+                      )}
                       {!m.talking && !isMuted && !isSelfDeafened && (
-                        <span className="sc-oopz-mtag">ONLINE</span>
+                        <span className="sc-oopz-mtag" data-tone="idle">
+                          Online
+                        </span>
                       )}
                     </div>
                   </div>
@@ -158,180 +157,171 @@ const OopzCenterView: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, 
 
             {extraCount > 0 && (
               <div className="sc-oopz-extra">
-                +{extraCount} 位已在频道内（当前共 {activeNum} 人在线）
+                +{extraCount} more in channel ({activeNum} online)
               </div>
             )}
           </div>
         ) : (
-          <div className="sc-center-empty sc-oopz-empty">
-            <div className="sc-center-empty-title">
-              {!pcConnected
-                ? 'PC AGENT OFFLINE'
+          <EmptyState
+            title={!pcConnected ? 'PC offline' : !connected ? 'OOPZ not running' : 'Not in voice channel'}
+            hint={
+              !pcConnected
+                ? 'Start SideCenter on PC to connect.'
                 : !connected
-                  ? 'OOPZ NOT RUNNING'
-                  : 'NOT IN VOICE CHANNEL'}
-            </div>
-            <div className="sc-center-empty-sub">
-              {!pcConnected
-                ? 'CONNECT SIDE-CENTER PC AGENT TO SYNC OOPZ'
-                : !connected
-                  ? 'START OOPZ ON PC TO SYNC AUDIO & VOICE CHANNEL'
-                  : '当前未加入语音频道 · 下方闭麦 / 闭听筒按键仍可实时同步'}
-            </div>
-          </div>
+                  ? 'Launch OOPZ on PC to sync voice state.'
+                  : 'Mic and headphone controls below remain synced.'
+            }
+          />
         )}
       </div>
 
-      {/* Persistent Mic / Headphone Controls — always visible even when not in a voice channel */}
       <div className="sc-oopz-controls">
         <button
           type="button"
-          className={`sc-oopz-ctrl-btn ${!micEnabled || micForbidden ? 'is-muted' : 'is-open'} ${pendingMic ? 'is-busy' : ''}`}
-          disabled={!connected || pendingMic}
-          onClick={toggleMic}
+          className={`sc-oopz-ctrl ${micMuted ? 'is-muted' : ''}`}
+          data-tone={micTone}
+          data-result={micAct.result ?? undefined}
+          aria-busy={micAct.pending || undefined}
           aria-pressed={!micEnabled}
+          disabled={!connected}
+          onClick={toggleMic}
         >
-          <div className="sc-oopz-ctrl-icon">
-            <MicIcon muted={!micEnabled || micForbidden} />
-          </div>
-          <div className="sc-oopz-ctrl-text">
-            <div className="sc-oopz-ctrl-title">
-              {micForbidden ? '频道禁言' : micEnabled ? '麦克风已开' : '已闭麦'}
+          <Wipe />
+          <div className="sc-oopz-ctrl-body">
+            <div className="sc-oopz-ctrl-icon">
+              <Icon name={micMuted ? 'mic-off' : 'mic'} size={22} />
             </div>
-            <div className="sc-oopz-ctrl-sub">
-              {!connected
-                ? 'OOPZ OFFLINE'
-                : pendingMic
-                  ? 'SYNCING...'
-                  : micEnabled
-                    ? 'MIC ON · 点击闭麦'
-                    : 'MIC MUTED · 点击开麦'}
+            <div className="sc-oopz-ctrl-text">
+              <div className="sc-oopz-ctrl-title">
+                {micForbidden ? 'Channel muted' : micEnabled ? 'Mic on' : 'Mic muted'}
+              </div>
+              <div className="sc-oopz-ctrl-sub">
+                {!connected
+                  ? 'OOPZ offline'
+                  : micAct.pending
+                    ? 'Syncing…'
+                    : micEnabled
+                      ? 'Tap to mute'
+                      : 'Tap to unmute'}
+              </div>
             </div>
+            <Led tone={micTone} />
           </div>
-          <span className={`sc-oopz-ctrl-led ${!connected ? 'is-off' : micEnabled && !micForbidden ? 'is-ok' : 'is-danger'}`} />
+          <PendingBar active={micAct.pending} />
         </button>
 
         <button
           type="button"
-          className={`sc-oopz-ctrl-btn ${!headphoneEnabled ? 'is-muted' : 'is-open'} ${pendingHP ? 'is-busy' : ''}`}
-          disabled={!connected || pendingHP}
-          onClick={toggleHeadphone}
+          className={`sc-oopz-ctrl ${!headphoneEnabled ? 'is-muted' : ''}`}
+          data-tone={hpTone}
+          data-result={hpAct.result ?? undefined}
+          aria-busy={hpAct.pending || undefined}
           aria-pressed={!headphoneEnabled}
+          disabled={!connected}
+          onClick={toggleHeadphone}
         >
-          <div className="sc-oopz-ctrl-icon">
-            <HeadphoneIcon muted={!headphoneEnabled} />
-          </div>
-          <div className="sc-oopz-ctrl-text">
-            <div className="sc-oopz-ctrl-title">
-              {headphoneEnabled ? '听筒已开' : '已闭听筒'}
+          <Wipe />
+          <div className="sc-oopz-ctrl-body">
+            <div className="sc-oopz-ctrl-icon">
+              <Icon name={!headphoneEnabled ? 'headphone-off' : 'headphone'} size={22} />
             </div>
-            <div className="sc-oopz-ctrl-sub">
-              {!connected
-                ? 'OOPZ OFFLINE'
-                : pendingHP
-                  ? 'SYNCING...'
-                  : headphoneEnabled
-                    ? 'AUDIO ON · 点击闭听筒'
-                    : 'DEAFENED · 点击开听筒'}
+            <div className="sc-oopz-ctrl-text">
+              <div className="sc-oopz-ctrl-title">
+                {headphoneEnabled ? 'Audio on' : 'Deafened'}
+              </div>
+              <div className="sc-oopz-ctrl-sub">
+                {!connected
+                  ? 'OOPZ offline'
+                  : hpAct.pending
+                    ? 'Syncing…'
+                    : headphoneEnabled
+                      ? 'Tap to deafen'
+                      : 'Tap to undeafen'}
+              </div>
             </div>
+            <Led tone={hpTone} />
           </div>
-          <span className={`sc-oopz-ctrl-led ${!connected ? 'is-off' : headphoneEnabled ? 'is-ok' : 'is-danger'}`} />
+          <PendingBar active={hpAct.pending} />
         </button>
       </div>
     </div>
   );
 };
 
-/** Right Rail: Compact 64px OOPZ Status + Quick Mic/Headphone Toggle Tile */
-const OopzRightTile: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, invoke, navigate }) => {
-  const [pendingMic, setPendingMic] = useState(false);
-  const [pendingHP, setPendingHP] = useState(false);
+/** Right Rail: Control-only tile — two full-height toggle buttons (navigation via left rail) */
+const OopzRightTile: React.FC<WidgetProps<OopzState>> = ({ state, pcConnected, invoke }) => {
+  const micAct = useAction();
+  const hpAct = useAction();
 
   const connected = Boolean(pcConnected && state?.connected);
   const headphoneEnabled = state?.headphoneEnabled ?? true;
   const micEnabled = Boolean((state?.micEnabled ?? true) && headphoneEnabled);
   const micForbidden = Boolean(state?.micForbidden);
-  const inChannel = Boolean(connected && state?.inChannel);
-  const activeNum = Math.max(state?.activeNum ?? 0, state?.members?.length ?? 0);
+  const micMuted = !micEnabled || micForbidden;
 
-  const tone = !connected ? 'is-off' : inChannel ? 'is-live' : 'is-idle';
-  const statusLabel = !connected ? 'OFF' : inChannel ? `${activeNum} ON` : 'IDLE';
-
-  const toggleMic = async () => {
-    if (!connected || pendingMic) return;
-    setPendingMic(true);
-    try {
-      await invoke('set_mic', { enabled: !micEnabled });
-    } catch {
-      // ignore transient action errors
-    } finally {
-      setPendingMic(false);
-    }
+  const toggleMic = () => {
+    if (!connected || micAct.pending) return;
+    void micAct.run(() => invoke('set_mic', { enabled: !micEnabled }));
   };
 
-  const toggleHeadphone = async () => {
-    if (!connected || pendingHP) return;
-    setPendingHP(true);
-    try {
-      await invoke('set_headphone', { enabled: !headphoneEnabled });
-    } catch {
-      // ignore transient action errors
-    } finally {
-      setPendingHP(false);
-    }
+  const toggleHeadphone = () => {
+    if (!connected || hpAct.pending) return;
+    void hpAct.run(() => invoke('set_headphone', { enabled: !headphoneEnabled }));
   };
 
   return (
-    <div className={`sc-right-oopz ${tone}`}>
+    <div className="sc-right-oopz">
       <button
         type="button"
-        className="sc-right-oopz-head"
-        onClick={() => navigate('oopz:center')}
-        title="Open OOPZ voice view"
+        className={`sc-right-oopz-btn ${micMuted ? 'is-muted' : ''}`}
+        data-result={micAct.result ?? undefined}
+        aria-busy={micAct.pending || undefined}
+        aria-label={micEnabled ? 'Mute mic' : 'Unmute mic'}
+        aria-pressed={!micEnabled}
+        title={micForbidden ? 'Channel muted' : micEnabled ? 'Tap to mute' : 'Tap to unmute'}
+        disabled={!connected}
+        onClick={toggleMic}
       >
-        <span className="sc-right-oopz-tag">OOPZ</span>
-        <span className="sc-right-oopz-meta">
-          <span className="sc-right-oopz-count">{statusLabel}</span>
-          <span className={`sc-right-oopz-sq ${tone}`} />
+        <Wipe />
+        <span className="ui-btn-body">
+          <Icon name={micMuted ? 'mic-off' : 'mic'} size={20} />
         </span>
+        <span className="sc-right-oopz-btn-lbl">{micMuted ? 'Muted' : 'Mic'}</span>
+        <PendingBar active={micAct.pending} />
       </button>
-      <div className="sc-right-oopz-btns">
-        <button
-          type="button"
-          className={`sc-right-oopz-btn ${!micEnabled || micForbidden ? 'is-muted' : 'is-open'}`}
-          disabled={!connected || pendingMic}
-          onClick={toggleMic}
-          aria-label={micEnabled ? '闭麦' : '开麦'}
-          aria-pressed={!micEnabled}
-          title={micForbidden ? '频道禁言' : micEnabled ? '点击闭麦' : '点击开麦'}
-        >
-          <MicIcon muted={!micEnabled || micForbidden} size={17} />
-        </button>
-        <button
-          type="button"
-          className={`sc-right-oopz-btn ${!headphoneEnabled ? 'is-muted' : 'is-open'}`}
-          disabled={!connected || pendingHP}
-          onClick={toggleHeadphone}
-          aria-label={headphoneEnabled ? '闭听筒' : '开听筒'}
-          aria-pressed={!headphoneEnabled}
-          title={headphoneEnabled ? '点击闭听筒' : '点击开听筒'}
-        >
-          <HeadphoneIcon muted={!headphoneEnabled} size={17} />
-        </button>
-      </div>
+
+      <button
+        type="button"
+        className={`sc-right-oopz-btn ${!headphoneEnabled ? 'is-muted' : ''}`}
+        data-result={hpAct.result ?? undefined}
+        aria-busy={hpAct.pending || undefined}
+        aria-label={headphoneEnabled ? 'Deafen audio' : 'Undeafen audio'}
+        aria-pressed={!headphoneEnabled}
+        title={headphoneEnabled ? 'Tap to deafen' : 'Tap to undeafen'}
+        disabled={!connected}
+        onClick={toggleHeadphone}
+      >
+        <Wipe />
+        <span className="ui-btn-body">
+          <Icon name={!headphoneEnabled ? 'headphone-off' : 'headphone'} size={20} />
+        </span>
+        <span className="sc-right-oopz-btn-lbl">{!headphoneEnabled ? 'Deaf' : 'Audio'}</span>
+        <PendingBar active={hpAct.pending} />
+      </button>
     </div>
   );
 };
 
 const oopzPlugin: WebPlugin<OopzState> = {
   id: 'oopz',
-  name: 'Oopz Voice',
+  name: 'OOPZ Voice',
   slots: [
     {
       slotId: 'oopz:center',
       zone: 'center',
       label: 'OOPZ',
       shortCode: 'OPZ',
+      icon: 'oopz',
       defaultEnabled: true,
       Component: OopzCenterView,
     },

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { WebPlugin, WidgetProps } from '../../../web/src/sdk/types';
+import { Badge, Bar, Btn, EmptyState, IconBtn, useAction, ViewHeader } from '../../../web/src/ui';
+import './style.css';
 
 interface LyricLine {
   timeSec: number;
@@ -75,7 +77,9 @@ function useLiveMedia(state: MediaState | undefined) {
 
 /** Center Stage: Detailed Track Info + Full-Height Sliding Bilingual Lyrics */
 const MediaCenterView: React.FC<WidgetProps<MediaState>> = ({ state, invoke, pcConnected }) => {
-  const [busy, setBusy] = useState(false);
+  const prevAct = useAction();
+  const playAct = useAction();
+  const nextAct = useAction();
   const { livePos, duration, isPlaying, progressPct, activeIndex } = useLiveMedia(state);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef<HTMLDivElement | null>(null);
@@ -88,58 +92,46 @@ const MediaCenterView: React.FC<WidgetProps<MediaState>> = ({ state, invoke, pcC
     stage.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
   }, [activeIndex, state?.title]);
 
-  const send = async (action: string) => {
-    setBusy(true);
-    try {
-      await invoke(action);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   if (!state?.hasSession) {
     return (
-      <div className="sc-center-empty">
-        <div className="sc-tag">MEDIA // SMTC</div>
-        <div className="sc-center-empty-title">NO ACTIVE AUDIO SESSION</div>
-        <div className="sc-center-empty-sub">
-          {pcConnected ? 'START PLAYBACK ON PC TO SYNC' : 'WAITING FOR PC AGENT'}
-        </div>
-      </div>
+      <EmptyState
+        kicker="MEDIA"
+        title="No active playback"
+        hint={pcConnected ? 'Start playing audio on your PC to sync.' : 'PC is offline. Playback will sync when connected.'}
+      />
     );
   }
 
   return (
     <div className="sc-media-center">
-      <div className="sc-media-center-top">
-        <div className="sc-media-cover-lg">
+      <ViewHeader
+        kicker="MEDIA"
+        badge={<Badge tone={isPlaying ? 'live' : 'idle'}>{isPlaying ? 'Playing' : 'Paused'}</Badge>}
+      />
+
+      <div className="sc-media-top">
+        <div className="sc-media-cover">
           {state.thumbnail ? (
-            <img src={state.thumbnail} alt="Cover" />
+            <img src={state.thumbnail} alt="Album art" />
           ) : (
-            <div className="sc-cover-fallback">AUDIO</div>
+            <div className="sc-media-cover-fallback">AUDIO</div>
           )}
         </div>
 
         <div className="sc-media-detail">
-          <div className="sc-media-detail-head">
-            <span className="sc-tag">MEDIA // SMTC</span>
-            <span className={`sc-state-flag ${isPlaying ? 'is-ok' : ''}`}>
-              {(state.status || 'IDLE').toUpperCase()}
-            </span>
-          </div>
-          <div className="sc-media-detail-title" title={state.title}>
-            {state.title || 'UNTITLED TRACK'}
-          </div>
-          <div className="sc-media-detail-artist" title={state.artist}>
-            {state.artist || 'UNKNOWN ARTIST'}
-            {state.album ? ` — ${state.album}` : ''}
+          <div>
+            <div className="sc-media-title" title={state.title}>
+              {state.title || 'Untitled Track'}
+            </div>
+            <div className="sc-media-artist" title={state.artist}>
+              {state.artist || 'Unknown Artist'}
+              {state.album ? ` · ${state.album}` : ''}
+            </div>
           </div>
 
-          <div className="sc-media-detail-progress">
-            <div className="sc-sharp-track">
-              <div className="sc-sharp-fill" style={{ width: `${progressPct}%` }} />
-            </div>
-            <div className="sc-time-row">
+          <div>
+            <Bar value={progressPct} />
+            <div className="sc-media-time">
               <span>{formatTime(livePos)}</span>
               <span>{duration > 0 ? formatTime(duration) : '--:--'}</span>
             </div>
@@ -147,7 +139,7 @@ const MediaCenterView: React.FC<WidgetProps<MediaState>> = ({ state, invoke, pcC
         </div>
       </div>
 
-      <div className="sc-media-lyrics-stage" ref={stageRef}>
+      <div className="sc-media-lyrics" ref={stageRef}>
         {state.lyrics && state.lyrics.length > 0 ? (
           <div className="sc-lyr-list">
             {state.lyrics.map((line, i) => {
@@ -166,33 +158,40 @@ const MediaCenterView: React.FC<WidgetProps<MediaState>> = ({ state, invoke, pcC
           </div>
         ) : (
           <div className="sc-lyr-empty">
-            {state.lyricStatus === 'loading' ? 'SYNCING LYRICS...' : 'NO SYNCED LYRICS'}
+            {state.lyricStatus === 'loading' ? 'Syncing lyrics…' : 'No synced lyrics'}
           </div>
         )}
       </div>
 
-      <div className="sc-media-center-actions">
-        <button
-          className="sc-sharp-btn"
-          disabled={!pcConnected || busy}
-          onClick={() => send('prev')}
+      <div className="sc-media-actions">
+        <Btn
+          icon="prev"
+          disabled={!pcConnected}
+          pending={prevAct.pending}
+          result={prevAct.result}
+          onClick={() => void prevAct.run(() => invoke('prev'))}
         >
-          |&lt; PREV
-        </button>
-        <button
-          className="sc-sharp-btn is-accent"
-          disabled={!pcConnected || busy}
-          onClick={() => send('play_pause')}
+          Prev
+        </Btn>
+        <Btn
+          variant="primary"
+          icon={isPlaying ? 'pause' : 'play'}
+          disabled={!pcConnected}
+          pending={playAct.pending}
+          result={playAct.result}
+          onClick={() => void playAct.run(() => invoke('play_pause'))}
         >
-          {isPlaying ? '|| PAUSE' : '> PLAY'}
-        </button>
-        <button
-          className="sc-sharp-btn"
-          disabled={!pcConnected || busy}
-          onClick={() => send('next')}
+          {isPlaying ? 'Pause' : 'Play'}
+        </Btn>
+        <Btn
+          icon="next"
+          disabled={!pcConnected}
+          pending={nextAct.pending}
+          result={nextAct.result}
+          onClick={() => void nextAct.run(() => invoke('next'))}
         >
-          NEXT &gt;|
-        </button>
+          Next
+        </Btn>
       </div>
     </div>
   );
@@ -200,18 +199,11 @@ const MediaCenterView: React.FC<WidgetProps<MediaState>> = ({ state, invoke, pcC
 
 /** Bottom Bar: Glanceable Song Title + Live Lyric + Instant Transport */
 const MediaBottomBar: React.FC<WidgetProps<MediaState>> = ({ state, invoke, navigate, pcConnected }) => {
-  const [busy, setBusy] = useState(false);
+  const prevAct = useAction();
+  const playAct = useAction();
+  const nextAct = useAction();
   const { duration, isPlaying, progressPct, activeLine } = useLiveMedia(state);
   const showProgress = Boolean(state?.hasSession) && duration > 0 && progressPct > 0;
-
-  const send = async (action: string) => {
-    setBusy(true);
-    try {
-      await invoke(action);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const openMediaTab = () => navigate('media-smtc:center');
 
@@ -219,47 +211,30 @@ const MediaBottomBar: React.FC<WidgetProps<MediaState>> = ({ state, invoke, navi
     <div className="sc-bottom-media">
       {showProgress && (
         <div className="sc-bottom-progress">
-          <div className="sc-bottom-progress-fill" style={{ width: `${progressPct}%` }} />
+          <Bar value={progressPct} thin />
         </div>
       )}
 
       <div className="sc-bottom-media-inner">
-        <div
-          className="sc-bottom-art is-clickable"
-          role="button"
-          tabIndex={0}
+        <button
+          type="button"
+          className="sc-bottom-art"
           onClick={openMediaTab}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              openMediaTab();
-            }
-          }}
           title="Open Media view"
+          aria-label="Open Media view"
         >
-          {state?.thumbnail ? (
-            <img src={state.thumbnail} alt="" />
-          ) : (
-            <span>♫</span>
-          )}
-        </div>
+          {state?.thumbnail ? <img src={state.thumbnail} alt="" /> : <span>♫</span>}
+        </button>
 
-        <div
-          className="sc-bottom-info is-clickable"
-          role="button"
-          tabIndex={0}
+        <button
+          type="button"
+          className="sc-bottom-info"
           onClick={openMediaTab}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              openMediaTab();
-            }
-          }}
           title="Open Media view"
         >
           <div className="sc-bottom-track">
             <span className="sc-bottom-title">
-              {state?.hasSession ? state.title || 'UNTITLED' : 'NO MEDIA'}
+              {state?.hasSession ? state.title || 'Untitled Track' : 'No Media'}
             </span>
             {state?.hasSession && state.artist && (
               <span className="sc-bottom-artist">{state.artist}</span>
@@ -269,57 +244,46 @@ const MediaBottomBar: React.FC<WidgetProps<MediaState>> = ({ state, invoke, navi
             {state?.hasSession
               ? activeLine
                 ? activeLine.trans
-                  ? `${activeLine.text}  //  ${activeLine.trans}`
+                  ? `${activeLine.text} / ${activeLine.trans}`
                   : activeLine.text
                 : state.lyricStatus === 'loading'
-                  ? 'SYNCING LYRICS...'
-                  : state.album || 'READY'
+                  ? 'Syncing lyrics…'
+                  : state.album || 'Ready'
               : pcConnected
-                ? 'SMTC IDLE'
-                : 'PC OFFLINE'}
+                ? 'Waiting for playback'
+                : 'PC offline'}
           </div>
-        </div>
+        </button>
 
         <div className="sc-bottom-controls">
-          <button
-            className="sc-dock-btn"
-            disabled={!pcConnected || busy}
-            onClick={() => send('prev')}
-            aria-label="Previous"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="2" y="2" width="2.5" height="12" />
-              <polygon points="14,2 5.5,8 14,14" />
-            </svg>
-          </button>
-          <button
-            className={`sc-dock-btn ${isPlaying ? 'is-active' : ''}`}
-            disabled={!pcConnected || busy}
-            onClick={() => send('play_pause')}
-            aria-label="Play or Pause"
-          >
-            {isPlaying ? (
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <rect x="3" y="2" width="3.5" height="12" />
-                <rect x="9.5" y="2" width="3.5" height="12" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <polygon points="3.5,2 14,8 3.5,14" />
-              </svg>
-            )}
-          </button>
-          <button
-            className="sc-dock-btn"
-            disabled={!pcConnected || busy}
-            onClick={() => send('next')}
-            aria-label="Next"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <polygon points="2,2 10.5,8 2,14" />
-              <rect x="11.5" y="2" width="2.5" height="12" />
-            </svg>
-          </button>
+          <IconBtn
+            fill
+            icon="prev"
+            label="Previous"
+            disabled={!pcConnected}
+            pending={prevAct.pending}
+            result={prevAct.result}
+            onClick={() => void prevAct.run(() => invoke('prev'))}
+          />
+          <IconBtn
+            fill
+            icon={isPlaying ? 'pause' : 'play'}
+            label={isPlaying ? 'Pause' : 'Play'}
+            active={isPlaying}
+            disabled={!pcConnected}
+            pending={playAct.pending}
+            result={playAct.result}
+            onClick={() => void playAct.run(() => invoke('play_pause'))}
+          />
+          <IconBtn
+            fill
+            icon="next"
+            label="Next"
+            disabled={!pcConnected}
+            pending={nextAct.pending}
+            result={nextAct.result}
+            onClick={() => void nextAct.run(() => invoke('next'))}
+          />
         </div>
       </div>
     </div>
@@ -328,13 +292,14 @@ const MediaBottomBar: React.FC<WidgetProps<MediaState>> = ({ state, invoke, navi
 
 const mediaSmtcPlugin: WebPlugin<MediaState> = {
   id: 'media-smtc',
-  name: 'Media & Lyrics (SMTC)',
+  name: 'Media & Lyrics',
   slots: [
     {
       slotId: 'media-smtc:center',
       zone: 'center',
       label: 'MEDIA',
       shortCode: 'MUS',
+      icon: 'music',
       defaultEnabled: true,
       Component: MediaCenterView,
     },

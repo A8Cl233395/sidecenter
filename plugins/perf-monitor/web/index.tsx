@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { WebPlugin, WidgetProps } from '../../../web/src/sdk/types';
+import { Bar, EmptyState, ViewHeader } from '../../../web/src/ui';
+import './style.css';
 
 interface PerfState {
   fpsActive?: boolean;
@@ -56,10 +58,18 @@ const Sparkline: React.FC<{ series: SparkSeries[]; max?: number }> = ({ series, 
 
   return (
     <svg className="sc-spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
-      {/* Subtle 50% and 100% reference lines */}
-      <line x1="0" y1="2" x2={w} y2="2" stroke="#2b2b2b" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-      <line x1="0" y1="50" x2={w} y2="50" stroke="#242424" strokeWidth="1" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
-      <line x1="0" y1="98" x2={w} y2="98" stroke="#2b2b2b" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+      <line x1="0" y1="2" x2={w} y2="2" stroke="var(--line)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+      <line
+        x1="0"
+        y1="50"
+        x2={w}
+        y2="50"
+        stroke="var(--line)"
+        strokeWidth="1"
+        strokeDasharray="3 3"
+        vectorEffect="non-scaling-stroke"
+      />
+      <line x1="0" y1="98" x2={w} y2="98" stroke="var(--line)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
       {series.map((s, si) => {
         if (s.data.length < 2) return null;
         const pts = s.data
@@ -85,57 +95,56 @@ const Sparkline: React.FC<{ series: SparkSeries[]; max?: number }> = ({ series, 
   );
 };
 
-/** Exact Steam-style single-line telemetry ribbon */
-const SteamRibbon: React.FC<{ state?: PerfState }> = ({ state }) => {
+const PerfRibbon: React.FC<{ state?: PerfState }> = ({ state }) => {
   const hasFps = Boolean(state?.fpsActive);
   return (
-    <div className="sc-steam-ribbon">
-      <span className="sc-st-group">
-        <span className="sc-st-lbl is-fps">FPS</span>
-        <span className="sc-st-val">{hasFps ? fmtInt(state?.fpsAvg) : '--'}</span>
-        <span className="sc-st-low">↓{hasFps ? fmtInt(state?.fpsLow1) : '--'}</span>
-        <span className="sc-st-hi">↑{hasFps ? fmtInt(state?.fpsMax) : '--'}</span>
+    <div className="sc-perf-ribbon">
+      <span className="sc-perf-group">
+        <span className="sc-perf-lbl is-fps">FPS</span>
+        <span className="sc-perf-val">{hasFps ? fmtInt(state?.fpsAvg) : '--'}</span>
+        <span className="sc-perf-low">↓{hasFps ? fmtInt(state?.fpsLow1) : '--'}</span>
+        <span className="sc-perf-hi">↑{hasFps ? fmtInt(state?.fpsMax) : '--'}</span>
       </span>
 
-      <span className="sc-st-sep">|</span>
+      <span className="sc-perf-sep">|</span>
 
-      <span className="sc-st-group">
-        <span className="sc-st-lbl is-cpu">CPU</span>
-        <span className="sc-st-val">
+      <span className="sc-perf-group">
+        <span className="sc-perf-lbl is-cpu">CPU</span>
+        <span className="sc-perf-val">
           {fmtInt(state?.cpuAvgPct)}%/↑{fmtInt(state?.cpuMaxCore)}%
         </span>
-        {state?.cpuTempC ? <span className="sc-st-val">{fmtInt(state.cpuTempC)}°C</span> : null}
+        {state?.cpuTempC ? <span className="sc-perf-val">{fmtInt(state.cpuTempC)}°C</span> : null}
         {state?.cpuAvgGhz ? (
-          <span className="sc-st-dim">
-            {fmt2(state.cpuAvgGhz)}/↑{fmt2(state.cpuMaxGhz)} GHz
+          <span className="sc-perf-dim">
+            {fmt2(state.cpuAvgGhz)}/↑{fmt2(state.cpuMaxGhz)}GHz
           </span>
         ) : null}
       </span>
 
-      <span className="sc-st-sep">|</span>
+      <span className="sc-perf-sep">|</span>
 
-      <span className="sc-st-group">
-        <span className="sc-st-lbl is-gpu">GPU</span>
-        <span className="sc-st-val">{state?.gpuAvailable ? `${fmtInt(state.gpuUsagePct)}%` : '--'}</span>
-        <span className="sc-st-val">{state?.gpuAvailable ? `${fmtInt(state.gpuTempC)}°C` : '--'}</span>
-        <span className="sc-st-dim">
-          {state?.gpuAvailable ? `${fmt1(state.vramUsedGb)}/${fmt1(state.vramTotalGb)} GB` : '--'}
+      <span className="sc-perf-group">
+        <span className="sc-perf-lbl is-gpu">GPU</span>
+        <span className="sc-perf-val">{state?.gpuAvailable ? `${fmtInt(state.gpuUsagePct)}%` : '--'}</span>
+        <span className="sc-perf-val">{state?.gpuAvailable ? `${fmtInt(state.gpuTempC)}°C` : '--'}</span>
+        <span className="sc-perf-dim">
+          {state?.gpuAvailable ? `${fmt1(state.vramUsedGb)}/${fmt1(state.vramTotalGb)}GB` : '--'}
         </span>
       </span>
 
-      <span className="sc-st-sep">|</span>
+      <span className="sc-perf-sep">|</span>
 
-      <span className="sc-st-group">
-        <span className="sc-st-lbl is-ram">RAM</span>
-        <span className="sc-st-val">
-          {fmt1(state?.ramUsedGb)}/{fmt1(state?.ramTotalGb)} GB
+      <span className="sc-perf-group">
+        <span className="sc-perf-lbl is-ram">RAM</span>
+        <span className="sc-perf-val">
+          {fmt1(state?.ramUsedGb)}/{fmt1(state?.ramTotalGb)}GB
         </span>
       </span>
     </div>
   );
 };
 
-/** Center Stage: Steam Ribbon + 2x2 Detailed Telemetry Grid */
+/** Center Stage: 2x2 Telemetry Grid */
 const PerfCenterView: React.FC<WidgetProps<PerfState>> = ({ state, pcConnected }) => {
   const [fpsHist, setFpsHist] = useState<number[]>([]);
   const [fpsLowHist, setFpsLowHist] = useState<number[]>([]);
@@ -156,10 +165,11 @@ const PerfCenterView: React.FC<WidgetProps<PerfState>> = ({ state, pcConnected }
 
   if (!pcConnected && !state) {
     return (
-      <div className="sc-center-empty">
-        <div className="sc-tag">PERF // ADL</div>
-        <div className="sc-center-empty-title">WAITING FOR PC TELEMETRY</div>
-      </div>
+      <EmptyState
+        kicker="PERF"
+        title="PC offline"
+        hint="Start SideCenter on PC to stream telemetry."
+      />
     );
   }
 
@@ -174,34 +184,35 @@ const PerfCenterView: React.FC<WidgetProps<PerfState>> = ({ state, pcConnected }
 
   return (
     <div className="sc-perf-center">
-      <div className="sc-perf-head">
-        <span className="sc-tag">SYS // PERF</span>
-        {state?.gpuName && <span className="sc-perf-sub">{state.gpuName}</span>}
-      </div>
+      <ViewHeader
+        kicker="PERF"
+        right={state?.gpuName ? <span className="sc-perf-gpu-name">{state.gpuName}</span> : undefined}
+      />
+
       <div className="sc-perf-grid">
         {/* FPS */}
         <div className="sc-perf-cell">
           <div className="sc-perf-cell-head">
-            <span className="sc-st-lbl is-fps">FPS</span>
+            <span className="sc-perf-lbl is-fps">FPS</span>
             <span className="sc-perf-sub">
               {state?.fpsActive ? (
                 <>
-                  <span className="sc-st-low">↓{fmtInt(state.fpsLow1)}</span>
+                  <span className="sc-perf-low">↓{fmtInt(state.fpsLow1)}</span>
                   {'  '}
-                  <span className="sc-st-hi">↑{fmtInt(state.fpsMax)}</span>
+                  <span className="sc-perf-hi">↑{fmtInt(state.fpsMax)}</span>
                 </>
               ) : (
-                'IDLE'
+                'Idle'
               )}
             </span>
           </div>
-          <div className="sc-perf-main-row">
+          <div className="sc-perf-main">
             <span className="sc-perf-big">{state?.fpsActive ? fmtInt(state.fpsAvg) : '--'}</span>
           </div>
           <Sparkline
             series={[
-              { data: fpsHist, color: '#cccccc' },
-              { data: fpsLowHist, color: '#f14c4c', dashed: true },
+              { data: fpsHist, color: 'var(--data-fps)' },
+              { data: fpsLowHist, color: 'var(--danger-text)', dashed: true },
             ]}
           />
         </div>
@@ -209,13 +220,13 @@ const PerfCenterView: React.FC<WidgetProps<PerfState>> = ({ state, pcConnected }
         {/* CPU */}
         <div className="sc-perf-cell">
           <div className="sc-perf-cell-head">
-            <span className="sc-st-lbl is-cpu">CPU</span>
+            <span className="sc-perf-lbl is-cpu">CPU</span>
             <span className="sc-perf-sub">
               {state?.cpuTempC ? `${fmtInt(state.cpuTempC)}°C · ` : ''}
-              {state?.cpuAvgGhz ? `${fmt2(state.cpuAvgGhz)}/↑${fmt2(state.cpuMaxGhz)} GHz` : ''}
+              {state?.cpuAvgGhz ? `${fmt2(state.cpuAvgGhz)}/↑${fmt2(state.cpuMaxGhz)}GHz` : ''}
             </span>
           </div>
-          <div className="sc-perf-main-row">
+          <div className="sc-perf-main">
             <span className="sc-perf-big">
               {fmtInt(state?.cpuAvgPct)}
               <small>%</small>
@@ -225,8 +236,8 @@ const PerfCenterView: React.FC<WidgetProps<PerfState>> = ({ state, pcConnected }
           <Sparkline
             max={100}
             series={[
-              { data: cpuMaxHist, color: '#cca700', dashed: true },
-              { data: cpuHist, color: '#e5c07b' },
+              { data: cpuMaxHist, color: 'var(--warn)', dashed: true },
+              { data: cpuHist, color: 'var(--data-cpu)' },
             ]}
           />
         </div>
@@ -234,44 +245,40 @@ const PerfCenterView: React.FC<WidgetProps<PerfState>> = ({ state, pcConnected }
         {/* GPU */}
         <div className="sc-perf-cell">
           <div className="sc-perf-cell-head">
-            <span className="sc-st-lbl is-gpu">GPU</span>
+            <span className="sc-perf-lbl is-gpu">GPU</span>
             <span className="sc-perf-sub" title={state?.gpuName}>
               {state?.gpuAvailable ? `${fmtInt(state.gpuTempC)}°C` : '--'}
-              {state?.gpuHotspotC ? ` · HS ${fmtInt(state.gpuHotspotC)}°` : ''}
+              {state?.gpuHotspotC ? ` · HS ${fmtInt(state.gpuHotspotC)}°C` : ''}
             </span>
           </div>
-          <div className="sc-perf-main-row">
+          <div className="sc-perf-main">
             <span className="sc-perf-big">
               {state?.gpuAvailable ? fmtInt(state.gpuUsagePct) : '--'}
               <small>%</small>
             </span>
             <span className="sc-perf-sub-hi">
-              {fmt1(state?.vramUsedGb)}/{fmt1(state?.vramTotalGb)}G
+              {fmt1(state?.vramUsedGb)}/{fmt1(state?.vramTotalGb)}GB
             </span>
           </div>
           <div className="sc-perf-bar-wrap">
-            <div className="sc-sharp-track">
-              <div className="sc-sharp-fill is-gpu-fill" style={{ width: `${vramPct}%` }} />
-            </div>
-            <Sparkline max={100} series={[{ data: gpuHist, color: '#3fb950' }]} />
+            <Bar value={vramPct} color="var(--data-gpu)" />
+            <Sparkline max={100} series={[{ data: gpuHist, color: 'var(--data-gpu)' }]} />
           </div>
         </div>
 
         {/* RAM */}
         <div className="sc-perf-cell">
           <div className="sc-perf-cell-head">
-            <span className="sc-st-lbl is-ram">RAM</span>
+            <span className="sc-perf-lbl is-ram">RAM</span>
             <span className="sc-perf-sub">{Math.round(ramPct)}%</span>
           </div>
-          <div className="sc-perf-main-row">
+          <div className="sc-perf-main">
             <span className="sc-perf-big">
               {fmt1(state?.ramUsedGb)}
-              <small>/{fmt1(state?.ramTotalGb)} GB</small>
+              <small>/{fmt1(state?.ramTotalGb)}GB</small>
             </span>
           </div>
-          <div className="sc-sharp-track">
-            <div className="sc-sharp-fill is-ram-fill" style={{ width: `${ramPct}%` }} />
-          </div>
+          <Bar value={ramPct} color="var(--data-ram)" />
         </div>
       </div>
     </div>
@@ -279,71 +286,68 @@ const PerfCenterView: React.FC<WidgetProps<PerfState>> = ({ state, pcConnected }
 };
 
 /** Right Rail: Compact 4-line telemetry tile */
-const PerfRightTile: React.FC<WidgetProps<PerfState>> = ({ state, navigate }) => {
-  return (
-    <button
-      type="button"
-      className="sc-right-perf"
-      onClick={() => navigate('perf-monitor:center')}
-      title="Open Performance Monitor"
-    >
-      <div className="sc-rp-row">
-        <span className="sc-st-lbl is-fps">FPS</span>
-        <span className="sc-rp-val">
-          {state?.fpsActive ? (
-            <>
-              {fmtInt(state.fpsAvg)}{' '}
-              <span className="sc-st-low">↓{fmtInt(state.fpsLow1)}</span>{' '}
-              <span className="sc-st-dim">↑{fmtInt(state.fpsMax)}</span>
-            </>
-          ) : (
-            '--'
-          )}
-        </span>
-      </div>
-      <div className="sc-rp-row">
-        <span className="sc-st-lbl is-cpu">CPU</span>
-        <span className="sc-rp-val">
-          {fmtInt(state?.cpuAvgPct)}%/↑{fmtInt(state?.cpuMaxCore)}%
-        </span>
-      </div>
-      <div className="sc-rp-row">
-        <span className="sc-st-lbl is-gpu">GPU</span>
-        <span className="sc-rp-val">
-          {state?.gpuAvailable ? `${fmtInt(state.gpuUsagePct)}% ${fmtInt(state.gpuTempC)}°` : '--'}
-        </span>
-      </div>
-      <div className="sc-rp-row">
-        <span className="sc-st-lbl is-ram">RAM</span>
-        <span className="sc-rp-val">{fmt1(state?.ramUsedGb)}G</span>
-      </div>
-    </button>
-  );
-};
+const PerfRightTile: React.FC<WidgetProps<PerfState>> = ({ state, navigate }) => (
+  <button
+    type="button"
+    className="sc-right-perf"
+    onClick={() => navigate('perf-monitor:center')}
+    title="Open Performance Monitor"
+  >
+    <div className="sc-rp-row">
+      <span className="sc-perf-lbl is-fps">FPS</span>
+      <span className="sc-rp-val">
+        {state?.fpsActive ? (
+          <>
+            {fmtInt(state.fpsAvg)}{' '}
+            <span className="sc-perf-low">↓{fmtInt(state.fpsLow1)}</span>{' '}
+            <span className="sc-perf-dim">↑{fmtInt(state.fpsMax)}</span>
+          </>
+        ) : (
+          '--'
+        )}
+      </span>
+    </div>
+    <div className="sc-rp-row">
+      <span className="sc-perf-lbl is-cpu">CPU</span>
+      <span className="sc-rp-val">
+        {fmtInt(state?.cpuAvgPct)}%/↑{fmtInt(state?.cpuMaxCore)}%
+      </span>
+    </div>
+    <div className="sc-rp-row">
+      <span className="sc-perf-lbl is-gpu">GPU</span>
+      <span className="sc-rp-val">
+        {state?.gpuAvailable ? `${fmtInt(state.gpuUsagePct)}% ${fmtInt(state.gpuTempC)}°` : '--'}
+      </span>
+    </div>
+    <div className="sc-rp-row">
+      <span className="sc-perf-lbl is-ram">RAM</span>
+      <span className="sc-rp-val">{fmt1(state?.ramUsedGb)}GB</span>
+    </div>
+  </button>
+);
 
-/** Optional Bottom Bar: Pure Steam Performance Ribbon */
-const PerfBottomBar: React.FC<WidgetProps<PerfState>> = ({ state, navigate }) => {
-  return (
-    <button
-      type="button"
-      className="sc-bottom-perf"
-      onClick={() => navigate('perf-monitor:center')}
-      title="Open Performance Monitor"
-    >
-      <SteamRibbon state={state} />
-    </button>
-  );
-};
+/** Optional Bottom Bar: Single-line performance ribbon */
+const PerfBottomBar: React.FC<WidgetProps<PerfState>> = ({ state, navigate }) => (
+  <button
+    type="button"
+    className="sc-bottom-perf"
+    onClick={() => navigate('perf-monitor:center')}
+    title="Open Performance Monitor"
+  >
+    <PerfRibbon state={state} />
+  </button>
+);
 
 const perfMonitorPlugin: WebPlugin<PerfState> = {
   id: 'perf-monitor',
-  name: 'Performance Monitor (ADL)',
+  name: 'Performance Monitor',
   slots: [
     {
       slotId: 'perf-monitor:center',
       zone: 'center',
       label: 'PERF',
       shortCode: 'SYS',
+      icon: 'perf',
       defaultEnabled: true,
       Component: PerfCenterView,
     },
@@ -358,7 +362,7 @@ const perfMonitorPlugin: WebPlugin<PerfState> = {
     {
       slotId: 'perf-monitor:bottom',
       zone: 'bottom',
-      label: 'STEAM PERF BAR',
+      label: 'PERF BAR',
       shortCode: 'FPS',
       defaultEnabled: false,
       Component: PerfBottomBar,
