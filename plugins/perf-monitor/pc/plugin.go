@@ -57,7 +57,7 @@ func (p *perfPlugin) Start(ctx context.Context, pctx plugin.PCContext) error {
 	if err != nil {
 		pctx.Logf("AMD ADL unavailable (%v); continuing with CPU/RAM only", err)
 	} else {
-		pctx.Logf("AMD ADL initialized: %s (%.1f GB VRAM, frameMetrics=%v)", adl.adapterName, adl.vramTotalGB, adl.frameMetricsOn)
+		pctx.Logf("AMD ADL initialized: %s (%.1f GB VRAM, frameMetrics=%v)", adl.adapterName, adl.vramTotalGB, adl.frameMetricsCap)
 		defer adl.Close()
 	}
 
@@ -95,6 +95,9 @@ func (p *perfPlugin) Start(ctx context.Context, pctx plugin.PCContext) error {
 		if !pctx.WaitDisplays(ctx) {
 			return ctx.Err()
 		}
+		if adl != nil {
+			adl.StartFrameMetrics()
+		}
 		// Refresh CPU delta baseline & publish immediately on wake.
 		sampleAndPublish()
 
@@ -108,10 +111,16 @@ func (p *perfPlugin) Start(ctx context.Context, pctx plugin.PCContext) error {
 				sampleAndPublish()
 			case <-ctx.Done():
 				ticker.Stop()
+				if adl != nil {
+					adl.StopFrameMetrics()
+				}
 				return ctx.Err()
 			}
 		}
 		ticker.Stop()
+		if adl != nil {
+			adl.StopFrameMetrics()
+		}
 	}
 }
 

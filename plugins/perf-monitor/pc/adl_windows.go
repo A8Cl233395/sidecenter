@@ -5,7 +5,7 @@ package pc
 import (
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -72,34 +72,59 @@ type gpuSnapshot struct {
 	FPSActive    bool
 }
 
+const (
+	// Keep at most 4 one-second buckets (~4s rolling window for Avg / 1% Low / Max).
+	fpsWindowSec = 4
+	// Cap per-tick frame duration reads to bound memory (2048 FPS upper bound).
+	maxFramesPerTick = 2048
+	// Sanity bounds for a single frame duration in microseconds (0.1ms .. 5s).
+	minFrameDurUS = 100
+	maxFrameDurUS = 5_000_000
+	// Require 2 consecutive idle ticks before clearing FPS history (avoids 1-tick flicker).
+	fpsIdleClearTicks = 2
+)
+
+type frameBucket struct {
+	durationsUS []uint32
+	fpsAvg      float64
+}
+
 type adlCollector struct {
-	mu             sync.Mutex
-	dll            *windows.LazyDLL
-	ctx            uintptr
-	adapterIdx     int32
-	adapterName    string
-	vramTotalGB    float64
-	frameMetricsOn bool
-	allocBufs      [][]byte // keep allocations alive for ADL's malloc callback
-	allocCB        uintptr
+	mu              sync.Mutex
+	dll             *windows.LazyDLL
+	ctx             uintptr
+	adapterIdx      int32
+	adapterName     string
+	vramTotalGB     float64
+	frameMetricsCap bool
+	frameMetricsOn  bool
+	frameDurOn      bool
+	frameDurHandle  uintptr
+	allocBufs       [][]byte // keep allocations alive for ADL's malloc callback
+	allocCB         uintptr
 
-	procCreate       *windows.LazyProc
-	procDestroy      *windows.LazyProc
-	procNumAdapters  *windows.LazyProc
-	procAdapterInfo  *windows.LazyProc
-	procMemInfo      *windows.LazyProc
-	procDedVRAM      *windows.LazyProc
-	procPMLog        *windows.LazyProc
-	procFMCaps       *windows.LazyProc
-	procFMStart      *windows.LazyProc
-	procFMStop       *windows.LazyProc
-	procFMGet        *windows.LazyProc
-	procFMDurStart   *windows.LazyProc
-	procFMDurStop    *windows.LazyProc
-	procFMDurGet     *windows.LazyProc
+	procCreate        *windows.LazyProc
+	procDestroy       *windows.LazyProc
+	procNumAdapters   *windows.LazyProc
+	procAdapterInfo   *windows.LazyProc
+	procMemInfo       *windows.LazyProc
+	procDedVRAM       *windows.LazyProc
+	procPMLog         *windows.LazyProc
+	procFMCaps        *windows.LazyProc
+	procFMStart       *windows.LazyProc
+	procFMStop        *windows.LazyProc
+	procFMGet         *windows.LazyProc
+	procFMDurEnable   *windows.LazyProc
+	procFMDurDisable  *windows.LazyProc
+	procFMDurStart    *windows.LazyProc
+	procFMDurStop     *windows.LazyProc
+	procFMDurGet      *windows.LazyProc
 
-	// Rolling FPS history (last 30 samples) for Avg / 1% Low / Max
-	fpsRing []float64
+	// Rolling per-second frame buckets (last 4s) for Avg / true 1% Low / Max.
+	fpsBuckets []frameBucket
+	fpsIdleCnt int
+	durReadBuf []uint64
+	sortBuf    []uint32
 }
 
 func newADLCollector() (*adlCollector, error) {
@@ -109,22 +134,25 @@ func newADLCollector() (*adlCollector, error) {
 	}
 
 	c := &adlCollector{
-		dll:             dll,
-		adapterIdx:      -1,
-		procCreate:      dll.NewProc("ADL2_Main_Control_Create"),
-		procDestroy:     dll.NewProc("ADL2_Main_Control_Destroy"),
-		procNumAdapters: dll.NewProc("ADL2_Adapter_NumberOfAdapters_Get"),
-		procAdapterInfo: dll.NewProc("ADL2_Adapter_AdapterInfo_Get"),
-		procMemInfo:     dll.NewProc("ADL2_Adapter_MemoryInfo_Get"),
-		procDedVRAM:     dll.NewProc("ADL2_Adapter_DedicatedVRAMUsage_Get"),
-		procPMLog:       dll.NewProc("ADL2_New_QueryPMLogData_Get"),
-		procFMCaps:      dll.NewProc("ADL2_Adapter_FrameMetrics_Caps"),
-		procFMStart:     dll.NewProc("ADL2_Adapter_FrameMetrics_Start"),
-		procFMStop:      dll.NewProc("ADL2_Adapter_FrameMetrics_Stop"),
-		procFMGet:       dll.NewProc("ADL2_Adapter_FrameMetrics_Get"),
-		procFMDurStart:  dll.NewProc("ADL2_Adapter_FrameMetrics_FrameDuration_Start"),
-		procFMDurStop:   dll.NewProc("ADL2_Adapter_FrameMetrics_FrameDuration_Stop"),
-		procFMDurGet:    dll.NewProc("ADL2_Adapter_FrameMetrics_FrameDuration_Get"),
+		dll:              dll,
+		adapterIdx:       -1,
+		procCreate:       dll.NewProc("ADL2_Main_Control_Create"),
+		procDestroy:      dll.NewProc("ADL2_Main_Control_Destroy"),
+		procNumAdapters:  dll.NewProc("ADL2_Adapter_NumberOfAdapters_Get"),
+		procAdapterInfo:  dll.NewProc("ADL2_Adapter_AdapterInfo_Get"),
+		procMemInfo:      dll.NewProc("ADL2_Adapter_MemoryInfo_Get"),
+		procDedVRAM:      dll.NewProc("ADL2_Adapter_DedicatedVRAMUsage_Get"),
+		procPMLog:        dll.NewProc("ADL2_New_QueryPMLogData_Get"),
+		procFMCaps:       dll.NewProc("ADL2_Adapter_FrameMetrics_Caps"),
+		procFMStart:      dll.NewProc("ADL2_Adapter_FrameMetrics_Start"),
+		procFMStop:       dll.NewProc("ADL2_Adapter_FrameMetrics_Stop"),
+		procFMGet:        dll.NewProc("ADL2_Adapter_FrameMetrics_Get"),
+		procFMDurEnable:  dll.NewProc("ADL2_Adapter_FrameMetrics_FrameDuration_Enable"),
+		procFMDurDisable: dll.NewProc("ADL2_Adapter_FrameMetrics_FrameDuration_Disable"),
+		procFMDurStart:   dll.NewProc("ADL2_Adapter_FrameMetrics_FrameDuration_Start"),
+		procFMDurStop:    dll.NewProc("ADL2_Adapter_FrameMetrics_FrameDuration_Stop"),
+		procFMDurGet:     dll.NewProc("ADL2_Adapter_FrameMetrics_FrameDuration_Get"),
+		durReadBuf:       make([]uint64, maxFramesPerTick),
 	}
 
 	c.allocCB = syscall.NewCallback(func(size uintptr) uintptr {
@@ -149,15 +177,69 @@ func newADLCollector() (*adlCollector, error) {
 		return nil, err
 	}
 
-	// Enable AMD driver FrameMetrics if supported (non-fatal if unsupported).
+	// Probe AMD driver FrameMetrics capability (started lazily when displays connect).
 	var caps int32
 	if r, _, _ := c.procFMCaps.Call(c.ctx, uintptr(c.adapterIdx), uintptr(unsafe.Pointer(&caps))); int32(r) == 0 && caps != 0 {
-		if r2, _, _ := c.procFMStart.Call(c.ctx, uintptr(c.adapterIdx), 0); int32(r2) == 0 {
-			c.frameMetricsOn = true
-		}
+		c.frameMetricsCap = true
 	}
 
 	return c, nil
+}
+
+// StartFrameMetrics enables AMD driver frame timing collection while displays are active.
+func (c *adlCollector) StartFrameMetrics() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ctx == 0 || c.adapterIdx < 0 || !c.frameMetricsCap || c.frameMetricsOn {
+		return
+	}
+	if r, _, _ := c.procFMStart.Call(c.ctx, uintptr(c.adapterIdx), 0); int32(r) != 0 {
+		return
+	}
+	c.frameMetricsOn = true
+
+	// Enable per-frame duration tracking for accurate 1% Low calculation.
+	// Note: FrameMetrics_Start must succeed before FrameDuration_Enable.
+	if c.procFMDurEnable.Find() == nil && c.procFMDurStart.Find() == nil && c.procFMDurGet.Find() == nil {
+		var h uintptr
+		if r, _, _ := c.procFMDurEnable.Call(c.ctx, uintptr(c.adapterIdx), uintptr(unsafe.Pointer(&h))); int32(r) == 0 && h != 0 {
+			if r2, _, _ := c.procFMDurStart.Call(c.ctx, uintptr(c.adapterIdx), 0); int32(r2) == 0 {
+				c.frameDurHandle = h
+				c.frameDurOn = true
+			} else if c.procFMDurDisable.Find() == nil {
+				c.procFMDurDisable.Call(c.ctx, uintptr(c.adapterIdx), uintptr(unsafe.Pointer(&h)))
+			}
+		}
+	}
+}
+
+// StopFrameMetrics stops AMD driver frame timing collection and clears stale history.
+func (c *adlCollector) StopFrameMetrics() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopFrameMetricsLocked()
+}
+
+func (c *adlCollector) stopFrameMetricsLocked() {
+	if c.ctx != 0 && c.adapterIdx >= 0 {
+		if c.frameDurOn {
+			if c.procFMDurStop.Find() == nil {
+				c.procFMDurStop.Call(c.ctx, uintptr(c.adapterIdx), 0)
+			}
+			if c.frameDurHandle != 0 && c.procFMDurDisable.Find() == nil {
+				h := c.frameDurHandle
+				c.procFMDurDisable.Call(c.ctx, uintptr(c.adapterIdx), uintptr(unsafe.Pointer(&h)))
+			}
+			c.frameDurHandle = 0
+			c.frameDurOn = false
+		}
+		if c.frameMetricsOn {
+			c.procFMStop.Call(c.ctx, uintptr(c.adapterIdx), 0)
+			c.frameMetricsOn = false
+		}
+	}
+	c.fpsBuckets = c.fpsBuckets[:0]
+	c.fpsIdleCnt = 0
 }
 
 func (c *adlCollector) pickPrimaryAdapter() error {
@@ -241,68 +323,155 @@ func (c *adlCollector) Sample() gpuSnapshot {
 		snap.VRAMUsedGB = math.Round((float64(vramMB)/1024.0)*10) / 10
 	}
 
-	// 3. AMD FrameMetrics FPS (if active)
+	// 3. AMD FrameMetrics per-frame durations & FPS (if active)
 	if c.frameMetricsOn {
-		var fps float32
-		if r, _, _ := c.procFMGet.Call(c.ctx, uintptr(c.adapterIdx), 0, uintptr(unsafe.Pointer(&fps))); int32(r) == 0 && fps > 0 && fps < 10000 {
-			c.fpsRing = append(c.fpsRing, float64(fps))
-			if len(c.fpsRing) > 30 {
-				c.fpsRing = c.fpsRing[len(c.fpsRing)-30:]
+		gotFrames := false
+		if c.frameDurOn && c.frameDurHandle != 0 {
+			var copied uint32
+			r, _, _ := c.procFMDurGet.Call(
+				c.ctx,
+				c.frameDurHandle,
+				uintptr(unsafe.Pointer(&c.durReadBuf[0])),
+				uintptr(len(c.durReadBuf)),
+				uintptr(unsafe.Pointer(&copied)),
+			)
+			if int32(r) == 0 && copied > 0 {
+				if int(copied) > len(c.durReadBuf) {
+					copied = uint32(len(c.durReadBuf))
+				}
+				durs := make([]uint32, 0, copied)
+				var sumUS uint64
+				for i := uint32(0); i < copied; i++ {
+					d := c.durReadBuf[i]
+					if d >= minFrameDurUS && d <= maxFrameDurUS {
+						durs = append(durs, uint32(d))
+						sumUS += d
+					}
+				}
+				if len(durs) > 0 && sumUS > 0 {
+					tickFPS := float64(len(durs)) * 1e6 / float64(sumUS)
+					c.appendFPSBucket(frameBucket{durationsUS: durs, fpsAvg: tickFPS})
+					gotFrames = true
+				}
 			}
-		} else if len(c.fpsRing) > 0 {
-			// Clear stale FPS if no game is presenting frames
-			c.fpsRing = c.fpsRing[:0]
+		}
+
+		// Fallback to driver-averaged FPS if FrameDuration returned nothing.
+		if !gotFrames {
+			var fps float32
+			if r, _, _ := c.procFMGet.Call(c.ctx, uintptr(c.adapterIdx), 0, uintptr(unsafe.Pointer(&fps))); int32(r) == 0 && fps > 0 && fps < 10000 {
+				c.appendFPSBucket(frameBucket{fpsAvg: float64(fps)})
+				gotFrames = true
+			}
+		}
+
+		if gotFrames {
+			c.fpsIdleCnt = 0
+		} else if len(c.fpsBuckets) > 0 {
+			c.fpsIdleCnt++
+			if c.fpsIdleCnt >= fpsIdleClearTicks {
+				c.fpsBuckets = c.fpsBuckets[:0]
+				c.fpsIdleCnt = 0
+			}
 		}
 	}
 
-	if len(c.fpsRing) > 0 {
+	if len(c.fpsBuckets) > 0 {
 		snap.FPSActive = true
-		snap.FPSAvg, snap.FPSLow1, snap.FPSMax = calcFPSStats(c.fpsRing)
+		snap.FPSAvg, snap.FPSLow1, snap.FPSMax = calcFrameStats(c.fpsBuckets, &c.sortBuf)
 	}
 
 	return snap
+}
+
+func (c *adlCollector) appendFPSBucket(b frameBucket) {
+	c.fpsBuckets = append(c.fpsBuckets, b)
+	if len(c.fpsBuckets) > fpsWindowSec {
+		// Copy to keep backing array bounded and allow GC of old slices.
+		copy(c.fpsBuckets, c.fpsBuckets[len(c.fpsBuckets)-fpsWindowSec:])
+		c.fpsBuckets[fpsWindowSec] = frameBucket{}
+		c.fpsBuckets = c.fpsBuckets[:fpsWindowSec]
+	}
 }
 
 func (c *adlCollector) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.ctx != 0 {
-		if c.frameMetricsOn && c.adapterIdx >= 0 {
-			c.procFMStop.Call(c.ctx, uintptr(c.adapterIdx), 0)
-			c.frameMetricsOn = false
-		}
+		c.stopFrameMetricsLocked()
 		c.procDestroy.Call(c.ctx)
 		c.ctx = 0
 	}
 }
 
-func calcFPSStats(samples []float64) (avg, low1, maxVal float64) {
-	if len(samples) == 0 {
+// calcFrameStats computes Avg FPS, true 1% Low FPS (average of the slowest 1%
+// of individual frames), and Max FPS (highest 1s bucket average) over the same
+// rolling window (last ~4s).
+func calcFrameStats(buckets []frameBucket, sortBuf *[]uint32) (avg, low1, maxVal float64) {
+	if len(buckets) == 0 {
 		return 0, 0, 0
 	}
 
-	// Short window (last 4 samples / ~4s) for responsive average FPS.
-	avgWindow := samples
-	if len(avgWindow) > 4 {
-		avgWindow = samples[len(samples)-4:]
-	}
-	sum := 0.0
-	for _, v := range avgWindow {
-		sum += v
-	}
-	avg = math.Round(sum / float64(len(avgWindow)))
+	var totalFrames uint64
+	var totalDurUS uint64
+	var fpsSum float64
+	maxFPS := buckets[0].fpsAvg
+	minFPS := buckets[0].fpsAvg
 
-	// Full 30s window for meaningful 1% low and max.
-	sorted := make([]float64, len(samples))
-	copy(sorted, samples)
-	sort.Float64s(sorted)
-
-	maxVal = math.Round(sorted[len(sorted)-1])
-	idx := int(math.Floor(float64(len(sorted)) * 0.01))
-	if idx < 0 {
-		idx = 0
+	for _, b := range buckets {
+		fpsSum += b.fpsAvg
+		if b.fpsAvg > maxFPS {
+			maxFPS = b.fpsAvg
+		}
+		if b.fpsAvg < minFPS {
+			minFPS = b.fpsAvg
+		}
+		for _, d := range b.durationsUS {
+			totalFrames++
+			totalDurUS += uint64(d)
+		}
 	}
-	low1 = math.Round(sorted[idx])
+
+	if totalFrames > 0 && totalDurUS > 0 {
+		avg = math.Round(float64(totalFrames) * 1e6 / float64(totalDurUS))
+	} else {
+		avg = math.Round(fpsSum / float64(len(buckets)))
+	}
+	maxVal = math.Round(maxFPS)
+
+	// True 1% Low: average FPS of the slowest 1% of frames (longest durations).
+	if totalFrames > 0 {
+		var buf []uint32
+		if sortBuf != nil {
+			buf = (*sortBuf)[:0]
+		}
+		if cap(buf) < int(totalFrames) {
+			buf = make([]uint32, 0, totalFrames)
+		}
+		for _, b := range buckets {
+			buf = append(buf, b.durationsUS...)
+		}
+		slices.Sort(buf)
+
+		slowCount := int(math.Ceil(float64(len(buf)) * 0.01))
+		if slowCount < 1 {
+			slowCount = 1
+		}
+		var slowSumUS uint64
+		for _, d := range buf[len(buf)-slowCount:] {
+			slowSumUS += uint64(d)
+		}
+		if slowSumUS > 0 {
+			low1 = math.Round(float64(slowCount) * 1e6 / float64(slowSumUS))
+		}
+		if sortBuf != nil {
+			*sortBuf = buf
+		}
+	} else {
+		// Fallback when per-frame durations are unavailable.
+		low1 = math.Round(minFPS)
+	}
+
 	return avg, low1, maxVal
 }
 
