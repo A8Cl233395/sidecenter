@@ -33,11 +33,64 @@ $asStreamForRead = ([System.IO.WindowsRuntimeStreamExtensions].GetMethods() | Wh
 $contentTypeProp = [Windows.Storage.Streams.IContentTypeProvider, Windows.Storage.Streams, ContentType = WindowsRuntime].GetProperty('ContentType')
 $disposeMethod = [System.IDisposable].GetMethod('Dispose')
 
-$manager = Await-WinRT ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+$script:manager = $null
+$script:lastManagerAttempt = [DateTime]::MinValue
 
-$lastThumbKey = ""
-$lastThumbData = ""
-$thumbRetries = 0
+$script:lastThumbKey = ""
+$script:lastThumbData = ""
+$script:thumbRetries = 0
+
+function Reset-Manager {
+    $script:manager = $null
+    $script:lastThumbKey = ""
+    $script:lastThumbData = ""
+    $script:thumbRetries = 0
+}
+
+function Ensure-Manager([switch]$Force) {
+    if ($null -ne $script:manager -and -not $Force) {
+        return $script:manager
+    }
+
+    $now = [DateTime]::UtcNow
+    if (-not $Force -and ($now - $script:lastManagerAttempt).TotalSeconds -lt 3) {
+        return $script:manager
+    }
+    $script:lastManagerAttempt = $now
+
+    try {
+        $mgr = Await-WinRT ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+        if ($null -ne $mgr) {
+            $script:manager = $mgr
+        } else {
+            Reset-Manager
+        }
+    } catch {
+        Reset-Manager
+    }
+    return $script:manager
+}
+
+function Get-ActiveSession($mgr) {
+    if ($null -eq $mgr) { return $null }
+    $session = $mgr.GetCurrentSession()
+    if ($null -ne $session) { return $session }
+    $sessions = $mgr.GetSessions()
+    if ($null -ne $sessions -and $sessions.Count -gt 0) {
+        foreach ($s in $sessions) {
+            try {
+                $pb = $s.GetPlaybackInfo()
+                if ($pb -and $pb.PlaybackStatus.ToString() -eq 'Playing') {
+                    return $s
+                }
+            } catch {}
+        }
+        return $sessions[0]
+    }
+    return $null
+}
+
+Ensure-Manager -Force | Out-Null
 
 function Read-Thumbnail($thumbRef) {
     if ($null -eq $thumbRef) { return "" }
@@ -74,10 +127,28 @@ function Read-Thumbnail($thumbRef) {
 }
 
 function Get-MediaSnapshot {
-    if ($null -eq $manager) {
+    $mgr = Ensure-Manager
+    if ($null -eq $mgr) {
         return @{ hasSession = $false; status = "Unavailable" }
     }
-    $session = $manager.GetCurrentSession()
+
+    $session = $null
+    try {
+        $session = Get-ActiveSession $mgr
+    } catch {
+        Reset-Manager
+        $mgr = Ensure-Manager -Force
+        if ($null -eq $mgr) {
+            return @{ hasSession = $false; status = "Unavailable" }
+        }
+        try {
+            $session = Get-ActiveSession $mgr
+        } catch {
+            Reset-Manager
+            return @{ hasSession = $false; status = "Unavailable" }
+        }
+    }
+
     if ($null -eq $session) {
         $script:lastThumbKey = ""
         $script:lastThumbData = ""
@@ -85,9 +156,14 @@ function Get-MediaSnapshot {
         return @{ hasSession = $false; status = "Idle" }
     }
 
-    $props = Await-WinRT ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
-    $playback = $session.GetPlaybackInfo()
-    $timeline = $session.GetTimelineProperties()
+    try {
+        $props = Await-WinRT ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+        $playback = $session.GetPlaybackInfo()
+        $timeline = $session.GetTimelineProperties()
+    } catch {
+        Reset-Manager
+        return @{ hasSession = $false; status = "Unavailable" }
+    }
 
     $title = if ($props) { [string]$props.Title } else { "" }
     $artist = if ($props) { [string]$props.Artist } else { "" }
@@ -140,18 +216,33 @@ function Get-MediaSnapshot {
 }
 
 function Invoke-MediaAction($action) {
-    if ($null -eq $manager) { return @{ ok = $false; error = "SMTC manager unavailable" } }
-    $session = $manager.GetCurrentSession()
+    $mgr = Ensure-Manager
+    if ($null -eq $mgr) { return @{ ok = $false; error = "SMTC manager unavailable" } }
+    $session = $null
+    try {
+        $session = Get-ActiveSession $mgr
+    } catch {
+        Reset-Manager
+        $mgr = Ensure-Manager -Force
+        if ($null -ne $mgr) {
+            try { $session = Get-ActiveSession $mgr } catch { Reset-Manager }
+        }
+    }
     if ($null -eq $session) { return @{ ok = $false; error = "No active media session" } }
 
     $ok = $false
-    switch ($action) {
-        "play_pause" { $ok = Await-WinRT ($session.TryTogglePlayPauseAsync()) ([bool]) }
-        "play"       { $ok = Await-WinRT ($session.TryPlayAsync()) ([bool]) }
-        "pause"      { $ok = Await-WinRT ($session.TryPauseAsync()) ([bool]) }
-        "next"       { $ok = Await-WinRT ($session.TrySkipNextAsync()) ([bool]) }
-        "prev"       { $ok = Await-WinRT ($session.TrySkipPreviousAsync()) ([bool]) }
-        default      { return @{ ok = $false; error = "Unknown action: $action" } }
+    try {
+        switch ($action) {
+            "play_pause" { $ok = Await-WinRT ($session.TryTogglePlayPauseAsync()) ([bool]) }
+            "play"       { $ok = Await-WinRT ($session.TryPlayAsync()) ([bool]) }
+            "pause"      { $ok = Await-WinRT ($session.TryPauseAsync()) ([bool]) }
+            "next"       { $ok = Await-WinRT ($session.TrySkipNextAsync()) ([bool]) }
+            "prev"       { $ok = Await-WinRT ($session.TrySkipPreviousAsync()) ([bool]) }
+            default      { return @{ ok = $false; error = "Unknown action: $action" } }
+        }
+    } catch {
+        Reset-Manager
+        return @{ ok = $false; error = "SMTC action failed" }
     }
     Start-Sleep -Milliseconds 120
     return @{ ok = [bool]$ok; state = (Get-MediaSnapshot) }
@@ -163,12 +254,22 @@ while ($true) {
     $cmd = $line.Trim()
     if ($cmd -eq "quit") { break }
     if ($cmd -eq "poll") {
-        $snap = Get-MediaSnapshot
+        try {
+            $snap = Get-MediaSnapshot
+        } catch {
+            Reset-Manager
+            $snap = @{ hasSession = $false; status = "Unavailable" }
+        }
         [Console]::Out.WriteLine(($snap | ConvertTo-Json -Compress -Depth 4))
         [Console]::Out.Flush()
     } elseif ($cmd.StartsWith("action:")) {
         $act = $cmd.Substring(7)
-        $res = Invoke-MediaAction $act
+        try {
+            $res = Invoke-MediaAction $act
+        } catch {
+            Reset-Manager
+            $res = @{ ok = $false; error = "SMTC worker error" }
+        }
         [Console]::Out.WriteLine(($res | ConvertTo-Json -Compress -Depth 5))
         [Console]::Out.Flush()
     }
