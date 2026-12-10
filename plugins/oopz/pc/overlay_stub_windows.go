@@ -5,6 +5,7 @@
 package pc
 
 import (
+	"bytes"
 	"crypto/sha256"
 	_ "embed"
 	"os"
@@ -17,6 +18,8 @@ import (
 
 //go:embed oopz-overlay2.exe
 var embeddedOverlayStub []byte
+
+var overlayStubMarker = []byte("SIDECENTER_OOPZ_OVERLAY_STUB")
 
 func oopzOverlayExePath() string {
 	localAppData := os.Getenv("LOCALAPPDATA")
@@ -59,9 +62,9 @@ func (p *oopzPlugin) ensureOverlayStub() {
 	// and the floating window disappears immediately.
 	killed := terminateProcessesByName("oopz-overlay2.exe")
 
-	// Back up the official binary before overwriting.
+	// Back up the official binary before overwriting (never clobber .bak with an older SideCenter stub).
 	bakPath := target + ".bak"
-	if len(existing) > 0 {
+	if len(existing) > 0 && !bytes.Contains(existing, overlayStubMarker) {
 		_ = os.WriteFile(bakPath, existing, 0o644)
 	}
 
