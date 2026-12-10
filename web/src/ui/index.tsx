@@ -27,6 +27,8 @@ export type IconName =
   | 'play'
   | 'pause'
   | 'close'
+  | 'back'
+  | 'reset'
   | 'chevron'
   | 'external'
   | 'drag'
@@ -83,6 +85,15 @@ function iconBody(name: IconName): React.ReactNode {
         <g {...STROKE}>
           <line x1="6" y1="6" x2="18" y2="18" />
           <line x1="18" y1="6" x2="6" y2="18" />
+        </g>
+      );
+    case 'back':
+      return <polyline {...STROKE} points="15,5 8,12 15,19" />;
+    case 'reset':
+      return (
+        <g {...STROKE}>
+          <polyline points="4,4 4,10 10,10" />
+          <path d="M5.5 14.5A7.5 7.5 0 1 0 6 8.5L4 10" />
         </g>
       );
     case 'chevron':
