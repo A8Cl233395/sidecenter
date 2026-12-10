@@ -194,10 +194,11 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: var(--sp-3);
 }
 
 .sc-perf-dhead {
+  min-height: 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -215,14 +216,35 @@
 }
 
 .sc-perf-dhead-left .ui-iconbtn {
-  margin-left: -10px;
+  width: var(--hit);
+  height: var(--ctl-h-sm);
+  background: var(--raised);
+  border-color: var(--line-strong);
 }
 
 /* —— Process Viewer —— */
+.sc-proc-body,
+.sc-fps-content {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.sc-proc-table {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .sc-proc-summary {
   position: relative;
   overflow: hidden;
-  padding: 6px 10px;
+  padding: var(--sp-2) var(--sp-3);
   background: var(--panel);
   border: 1px solid var(--line);
   display: flex;
@@ -274,7 +296,7 @@
 }
 
 .sc-proc-cols {
-  padding: 0 10px;
+  padding: 0 var(--sp-3);
   min-height: 32px;
   background: var(--sunken);
   border: 1px solid var(--line);
@@ -334,7 +356,7 @@
   position: relative;
   width: 100%;
   min-height: var(--hit);
-  padding: 6px 10px 8px;
+  padding: var(--sp-2) var(--sp-3);
   border: none;
   background: transparent;
   color: var(--text);
@@ -436,7 +458,7 @@
 }
 
 .sc-proc-expand {
-  padding: var(--sp-2) 10px;
+  padding: var(--sp-2) var(--sp-3);
   border-top: 1px solid var(--line-strong);
   background: var(--sunken);
   display: flex;
@@ -541,12 +563,12 @@
 }
 
 .sc-fps-kpi {
-  padding: var(--sp-2) 10px;
+  padding: 10px var(--sp-3);
   background: var(--panel);
   border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-1);
   min-width: 0;
 }
 
@@ -596,19 +618,19 @@
 
 .sc-fps-charts {
   flex: 1;
-  min-height: 112px;
+  min-height: 120px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-2);
 }
 
 .sc-fps-panel {
-  padding: var(--sp-2) 10px;
+  padding: 10px var(--sp-3);
   background: var(--panel);
   border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
   min-height: 96px;
   min-width: 0;
 }
@@ -636,67 +658,8 @@
 .sc-fps-legend .is-bad { color: var(--danger-text); }
 .sc-fps-legend .is-dim { color: var(--ok); }
 
-.sc-fps-dist {
-  padding: var(--sp-2) 10px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.sc-fps-dist-bars {
-  height: 82px;
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: var(--sp-2);
-}
-
-.sc-fps-dist-col {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-}
-
-.sc-fps-dist-pct {
-  height: var(--lh-cap);
-  font-family: var(--mono);
-  font-size: var(--fs-cap);
-  line-height: var(--lh-cap);
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-
-.sc-fps-dist-track {
-  flex: 1;
-  width: 100%;
-  background: var(--sunken);
-  border: 1px solid var(--line);
-  display: flex;
-  align-items: flex-end;
-}
-
-.sc-fps-dist-fill {
-  width: 100%;
-  background: var(--data-fps);
-}
-
-.sc-fps-dist-fill.is-warn { background: var(--warn); }
-.sc-fps-dist-fill.is-bad  { background: var(--danger); }
-
-.sc-fps-dist-lbl {
-  font-family: var(--mono);
-  font-size: var(--fs-cap);
-  line-height: var(--lh-cap);
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
 .sc-fps-gpu-bar {
-  padding: 6px 10px;
+  padding: var(--sp-2) var(--sp-3);
   background: var(--panel);
   border: 1px solid var(--line);
   display: flex;

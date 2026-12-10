@@ -81,12 +81,6 @@ interface FPSHistoryPoint {
   ftP99Ms: number;
 }
 
-interface FPSDistBucket {
-  label: string;
-  count: number;
-  pct: number;
-}
-
 interface FPSDetailSnapshot {
   active: boolean;
   hasData: boolean;
@@ -107,7 +101,6 @@ interface FPSDetailSnapshot {
   stutterCount: number;
   slow60Pct: number;
   history: FPSHistoryPoint[];
-  distribution: FPSDistBucket[];
   gpuAvailable: boolean;
   gpuName?: string;
   gpuUsagePct: number;
@@ -614,85 +607,89 @@ const ProcessDetailView: React.FC<{
         </div>
       </div>
 
-      <div className="sc-proc-summary">
-        <div className="sc-proc-sum-items">
-          <span className={`sc-proc-sum-chip ${sort === 'cpu' ? 'is-active is-cpu' : ''}`}>
-            CPU {fmtInt(state?.cpuAvgPct)}%
-          </span>
-          <span className={`sc-proc-sum-chip ${sort === 'ram' ? 'is-active is-ram' : ''}`}>
-            RAM {fmt1(state?.ramUsedGb)}/{fmt1(state?.ramTotalGb)}GB
-          </span>
-          <span className={`sc-proc-sum-chip ${sort === 'gpu' ? 'is-active is-gpu' : ''}`}>
-            GPU {state?.gpuAvailable ? `${fmtInt(state.gpuUsagePct)}%` : '--'}
-          </span>
-          <span className={`sc-proc-sum-chip ${sort === 'vram' ? 'is-active is-gpu' : ''}`}>
-            VRAM {state?.gpuAvailable ? `${fmt1(state.vramUsedGb)}/${fmt1(state.vramTotalGb)}GB` : '--'}
-          </span>
+      <div className="sc-proc-body">
+        <div className="sc-proc-summary">
+          <div className="sc-proc-sum-items">
+            <span className={`sc-proc-sum-chip ${sort === 'cpu' ? 'is-active is-cpu' : ''}`}>
+              CPU {fmtInt(state?.cpuAvgPct)}%
+            </span>
+            <span className={`sc-proc-sum-chip ${sort === 'ram' ? 'is-active is-ram' : ''}`}>
+              RAM {fmt1(state?.ramUsedGb)}/{fmt1(state?.ramTotalGb)}GB
+            </span>
+            <span className={`sc-proc-sum-chip ${sort === 'gpu' ? 'is-active is-gpu' : ''}`}>
+              GPU {state?.gpuAvailable ? `${fmtInt(state.gpuUsagePct)}%` : '--'}
+            </span>
+            <span className={`sc-proc-sum-chip ${sort === 'vram' ? 'is-active is-gpu' : ''}`}>
+              VRAM {state?.gpuAvailable ? `${fmt1(state.vramUsedGb)}/${fmt1(state.vramTotalGb)}GB` : '--'}
+            </span>
+          </div>
+          <span className="sc-proc-sum-cnt">{snap ? `${snap.totalProcs} procs` : '--'}</span>
+          <PendingBar active={loading} />
         </div>
-        <span className="sc-proc-sum-cnt">{snap ? `${snap.totalProcs} procs` : '--'}</span>
-        <PendingBar active={loading} />
-      </div>
 
-      <div className="sc-proc-cols">
-        <span className="sc-proc-col-name">PROCESS</span>
-        <button
-          type="button"
-          className={`sc-proc-col-btn ${sort === 'cpu' ? 'is-on is-cpu' : ''}`}
-          onClick={() => onSortChange('cpu')}
-        >
-          CPU{sort === 'cpu' ? '▼' : ''}
-        </button>
-        <button
-          type="button"
-          className={`sc-proc-col-btn ${sort === 'ram' ? 'is-on is-ram' : ''}`}
-          onClick={() => onSortChange('ram')}
-        >
-          RAM{sort === 'ram' ? '▼' : ''}
-        </button>
-        <button
-          type="button"
-          className={`sc-proc-col-btn ${sort === 'gpu' ? 'is-on is-gpu' : ''}`}
-          onClick={() => onSortChange('gpu')}
-        >
-          GPU{sort === 'gpu' ? '▼' : ''}
-        </button>
-        <button
-          type="button"
-          className={`sc-proc-col-btn ${sort === 'vram' ? 'is-on is-gpu' : ''}`}
-          onClick={() => onSortChange('vram')}
-        >
-          VRAM{sort === 'vram' ? '▼' : ''}
-        </button>
-      </div>
+        <div className="sc-proc-table">
+          <div className="sc-proc-cols">
+            <span className="sc-proc-col-name">PROCESS</span>
+            <button
+              type="button"
+              className={`sc-proc-col-btn ${sort === 'cpu' ? 'is-on is-cpu' : ''}`}
+              onClick={() => onSortChange('cpu')}
+            >
+              CPU{sort === 'cpu' ? '▼' : ''}
+            </button>
+            <button
+              type="button"
+              className={`sc-proc-col-btn ${sort === 'ram' ? 'is-on is-ram' : ''}`}
+              onClick={() => onSortChange('ram')}
+            >
+              RAM{sort === 'ram' ? '▼' : ''}
+            </button>
+            <button
+              type="button"
+              className={`sc-proc-col-btn ${sort === 'gpu' ? 'is-on is-gpu' : ''}`}
+              onClick={() => onSortChange('gpu')}
+            >
+              GPU{sort === 'gpu' ? '▼' : ''}
+            </button>
+            <button
+              type="button"
+              className={`sc-proc-col-btn ${sort === 'vram' ? 'is-on is-gpu' : ''}`}
+              onClick={() => onSortChange('vram')}
+            >
+              VRAM{sort === 'vram' ? '▼' : ''}
+            </button>
+          </div>
 
-      {!pcConnected ? (
-        <EmptyState title="PC offline" hint="Reconnect SideCenter on PC to inspect live processes." />
-      ) : errMsg && items.length === 0 ? (
-        <EmptyState title="Unable to load processes" hint={errMsg} />
-      ) : items.length === 0 ? (
-        <EmptyState title="Sampling processes…" hint="Collecting initial CPU and GPU baseline." />
-      ) : (
-        <div className="sc-proc-list">
-          {items.map((it) => (
-            <ProcessRow
-              key={it.key}
-              item={it}
-              sort={sort}
-              barPct={calcBarPct(it)}
-              expanded={expandedKey === it.key}
-              expandedChildPid={expandedKey === it.key ? expandedChildPid : null}
-              pcConnected={pcConnected}
-              onToggle={() => {
-                setExpandedChildPid(null);
-                setExpandedKey((cur) => (cur === it.key ? null : it.key));
-              }}
-              onToggleChild={(pid) => setExpandedChildPid((cur) => (cur === pid ? null : pid))}
-              onFocus={handleFocus}
-              onKill={handleKill}
-            />
-          ))}
+          {!pcConnected ? (
+            <EmptyState title="PC offline" hint="Reconnect SideCenter on PC to inspect live processes." />
+          ) : errMsg && items.length === 0 ? (
+            <EmptyState title="Unable to load processes" hint={errMsg} />
+          ) : items.length === 0 ? (
+            <EmptyState title="Sampling processes…" hint="Collecting initial CPU and GPU baseline." />
+          ) : (
+            <div className="sc-proc-list">
+              {items.map((it) => (
+                <ProcessRow
+                  key={it.key}
+                  item={it}
+                  sort={sort}
+                  barPct={calcBarPct(it)}
+                  expanded={expandedKey === it.key}
+                  expandedChildPid={expandedKey === it.key ? expandedChildPid : null}
+                  pcConnected={pcConnected}
+                  onToggle={() => {
+                    setExpandedChildPid(null);
+                    setExpandedKey((cur) => (cur === it.key ? null : it.key));
+                  }}
+                  onToggleChild={(pid) => setExpandedChildPid((cur) => (cur === pid ? null : pid))}
+                  onFocus={handleFocus}
+                  onKill={handleKill}
+                />
+              ))}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 };
@@ -753,8 +750,6 @@ const FPSDetailView: React.FC<{
   const fpsLowSeries = history.map((h) => h.fpsLow1);
   const ftAvgSeries = history.map((h) => h.ftAvgMs);
   const ftP99Series = history.map((h) => h.ftP99Ms);
-  const dist = snap?.distribution ?? [];
-  const maxDistPct = Math.max(10, ...dist.map((b) => b.pct));
 
   const gpuAvailable = snap?.gpuAvailable ?? state?.gpuAvailable ?? false;
   const gpuUsage = snap?.gpuUsagePct ?? state?.gpuUsagePct;
@@ -802,136 +797,114 @@ const FPSDetailView: React.FC<{
         </div>
       </div>
 
-      <div className="sc-fps-body">
-        {!pcConnected && !snap ? (
-          <EmptyState title="PC offline" hint="Start SideCenter on PC to stream frame timing statistics." />
-        ) : !snap?.hasData ? (
-          <EmptyState
-            title={loading ? 'Loading FPS statistics…' : 'No FPS data recorded'}
-            hint="Launch a 3D game on PC to track Avg, 1% / 0.1% Low, frame times, stutters, and distribution."
-          />
-        ) : (
-          <>
-            <div className="sc-fps-kpis">
-              <div className="sc-fps-kpi">
-                <span className="sc-fps-kpi-lbl is-fps">AVG FPS</span>
-                <span className="sc-fps-kpi-val is-fps">{fmtInt(snap.avgFps)}</span>
-                <span className="sc-fps-kpi-sub">
-                  {snap.active ? `Now ${fmtInt(snap.currentFps)}` : 'Session avg'}
-                </span>
-              </div>
-              <div className="sc-fps-kpi">
-                <span className="sc-fps-kpi-lbl">1% LOW</span>
-                <span className="sc-fps-kpi-val is-warn">{fmtInt(snap.low1Fps)}</span>
-                <span className="sc-fps-kpi-sub">Min {fmtInt(snap.minFps)}</span>
-              </div>
-              <div className="sc-fps-kpi">
-                <span className="sc-fps-kpi-lbl">0.1% LOW</span>
-                <span className="sc-fps-kpi-val is-bad">{fmtInt(snap.low01Fps)}</span>
-                <span className="sc-fps-kpi-sub">Max {fmtInt(snap.maxFps)}</span>
-              </div>
-              <div className="sc-fps-kpi">
-                <span className="sc-fps-kpi-lbl">FRAME TIME</span>
-                <span className="sc-fps-kpi-val">
-                  {fmt1(snap.ftAvgMs)}
-                  <small>ms</small>
-                </span>
-                <span className="sc-fps-kpi-sub">Max {fmt1(snap.ftMaxMs)}ms</span>
-              </div>
-              <div className="sc-fps-kpi">
-                <span className="sc-fps-kpi-lbl">P99 / P95</span>
-                <span className="sc-fps-kpi-val">
-                  {fmt1(snap.ftP99Ms)}
-                  <small>ms</small>
-                </span>
-                <span className="sc-fps-kpi-sub">P95 {fmt1(snap.ftP95Ms)}ms</span>
-              </div>
-              <div className="sc-fps-kpi">
-                <span className="sc-fps-kpi-lbl">STUTTERS</span>
-                <span className={`sc-fps-kpi-val ${snap.stutterCount > 0 ? 'is-warn' : ''}`}>
-                  {snap.stutterCount}
-                </span>
-                <span className="sc-fps-kpi-sub">&lt;60fps {fmt1(snap.slow60Pct)}%</span>
-              </div>
-            </div>
-
-            <div className="sc-fps-charts">
-              <div className="sc-fps-panel">
-                <div className="sc-fps-panel-head">
-                  <span className="sc-perf-lbl is-fps">FPS · 60S</span>
-                  <span className="sc-fps-legend">
-                    <span className="is-fps">Avg</span>
-                    <span className="is-bad">1% Low</span>
+      <div className="sc-fps-content">
+        <div className="sc-fps-body">
+          {!pcConnected && !snap ? (
+            <EmptyState title="PC offline" hint="Start SideCenter on PC to stream frame timing statistics." />
+          ) : !snap?.hasData ? (
+            <EmptyState
+              title={loading ? 'Loading FPS statistics…' : 'No FPS data recorded'}
+              hint="Launch a 3D game on PC to track 10-minute rolling Avg, 1% / 0.1% Low, frame times, and stutters."
+            />
+          ) : (
+            <>
+              <div className="sc-fps-kpis">
+                <div className="sc-fps-kpi">
+                  <span className="sc-fps-kpi-lbl is-fps">AVG FPS</span>
+                  <span className="sc-fps-kpi-val is-fps">{fmtInt(snap.avgFps)}</span>
+                  <span className="sc-fps-kpi-sub">
+                    {snap.active ? `Now ${fmtInt(snap.currentFps)}` : '10m avg'}
                   </span>
                 </div>
-                <Sparkline
-                  series={[
-                    { data: fpsAvgSeries, color: 'var(--data-fps)' },
-                    { data: fpsLowSeries, color: 'var(--danger-text)', dashed: true },
-                  ]}
-                />
-              </div>
-
-              <div className="sc-fps-panel">
-                <div className="sc-fps-panel-head">
-                  <span className="sc-perf-lbl is-cpu">FRAME TIME · MS</span>
-                  <span className="sc-fps-legend">
-                    <span className="is-cpu">Avg</span>
-                    <span className="is-bad">P99</span>
-                    <span className="is-dim">16.7ms</span>
-                  </span>
+                <div className="sc-fps-kpi">
+                  <span className="sc-fps-kpi-lbl">1% LOW</span>
+                  <span className="sc-fps-kpi-val is-warn">{fmtInt(snap.low1Fps)}</span>
+                  <span className="sc-fps-kpi-sub">Min {fmtInt(snap.minFps)}</span>
                 </div>
-                <Sparkline
-                  refLine={{ value: 16.7, color: 'var(--ok)' }}
-                  series={[
-                    { data: ftAvgSeries, color: 'var(--data-cpu)' },
-                    { data: ftP99Series, color: 'var(--danger-text)', dashed: true },
-                  ]}
-                />
+                <div className="sc-fps-kpi">
+                  <span className="sc-fps-kpi-lbl">0.1% LOW</span>
+                  <span className="sc-fps-kpi-val is-bad">{fmtInt(snap.low01Fps)}</span>
+                  <span className="sc-fps-kpi-sub">Max {fmtInt(snap.maxFps)}</span>
+                </div>
+                <div className="sc-fps-kpi">
+                  <span className="sc-fps-kpi-lbl">FRAME TIME</span>
+                  <span className="sc-fps-kpi-val">
+                    {fmt1(snap.ftAvgMs)}
+                    <small>ms</small>
+                  </span>
+                  <span className="sc-fps-kpi-sub">Max {fmt1(snap.ftMaxMs)}ms</span>
+                </div>
+                <div className="sc-fps-kpi">
+                  <span className="sc-fps-kpi-lbl">P99 / P95</span>
+                  <span className="sc-fps-kpi-val">
+                    {fmt1(snap.ftP99Ms)}
+                    <small>ms</small>
+                  </span>
+                  <span className="sc-fps-kpi-sub">P95 {fmt1(snap.ftP95Ms)}ms</span>
+                </div>
+                <div className="sc-fps-kpi">
+                  <span className="sc-fps-kpi-lbl">STUTTERS</span>
+                  <span className={`sc-fps-kpi-val ${snap.stutterCount > 0 ? 'is-warn' : ''}`}>
+                    {snap.stutterCount}
+                  </span>
+                  <span className="sc-fps-kpi-sub">&lt;60fps {fmt1(snap.slow60Pct)}%</span>
+                </div>
               </div>
-            </div>
 
-            <div className="sc-fps-dist">
-              <div className="sc-fps-panel-head">
-                <span className="sc-perf-lbl is-fps">FPS DISTRIBUTION</span>
-                <span className="sc-perf-sub">{fmtFrames(snap.totalFrames)} frames</span>
+              <div className="sc-fps-charts">
+                <div className="sc-fps-panel">
+                  <div className="sc-fps-panel-head">
+                    <span className="sc-perf-lbl is-fps">FPS · 10M</span>
+                    <span className="sc-fps-legend">
+                      <span className="is-fps">Avg</span>
+                      <span className="is-bad">1% Low</span>
+                    </span>
+                  </div>
+                  <Sparkline
+                    series={[
+                      { data: fpsAvgSeries, color: 'var(--data-fps)' },
+                      { data: fpsLowSeries, color: 'var(--danger-text)', dashed: true },
+                    ]}
+                  />
+                </div>
+
+                <div className="sc-fps-panel">
+                  <div className="sc-fps-panel-head">
+                    <span className="sc-perf-lbl is-cpu">FRAME TIME · MS</span>
+                    <span className="sc-fps-legend">
+                      <span className="is-cpu">Avg</span>
+                      <span className="is-bad">P99</span>
+                      <span className="is-dim">16.7ms</span>
+                    </span>
+                  </div>
+                  <Sparkline
+                    refLine={{ value: 16.7, color: 'var(--ok)' }}
+                    series={[
+                      { data: ftAvgSeries, color: 'var(--data-cpu)' },
+                      { data: ftP99Series, color: 'var(--danger-text)', dashed: true },
+                    ]}
+                  />
+                </div>
               </div>
-              <div className="sc-fps-dist-bars">
-                {dist.map((b, idx) => {
-                  const hPct = b.pct > 0 ? Math.max(4, (b.pct / maxDistPct) * 100) : 0;
-                  const toneClass = idx === 0 ? 'is-bad' : idx === 1 ? 'is-warn' : 'is-fps';
-                  return (
-                    <div key={b.label} className="sc-fps-dist-col">
-                      <span className="sc-fps-dist-pct">
-                        {b.pct >= 1 ? `${Math.round(b.pct)}%` : b.pct > 0 ? '<1%' : ''}
-                      </span>
-                      <div className="sc-fps-dist-track">
-                        <div className={`sc-fps-dist-fill ${toneClass}`} style={{ height: `${hPct}%` }} />
-                      </div>
-                      <span className="sc-fps-dist-lbl">{b.label}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </>
+            </>
+          )}
+        </div>
+
+        {gpuAvailable && (
+          <div className="sc-fps-gpu-bar">
+            <span className="sc-perf-lbl is-gpu">GPU</span>
+            <span className="sc-perf-val">{fmtInt(gpuUsage)}%</span>
+            <span className="sc-perf-dim">
+              {fmtInt(gpuTemp)}°C{gpuHot ? `/HS ${fmtInt(gpuHot)}°C` : ''}
+            </span>
+            {gpuClock ? <span className="sc-perf-dim">{fmtInt(gpuClock)}MHz</span> : null}
+            {gpuPower ? <span className="sc-perf-dim">{fmtInt(gpuPower)}W</span> : null}
+            <span className="sc-perf-dim">
+              {fmt1(vramUsed)}/{fmt1(vramTotal)}GB
+            </span>
+          </div>
         )}
       </div>
-
-      {gpuAvailable && (
-        <div className="sc-fps-gpu-bar">
-          <span className="sc-perf-lbl is-gpu">GPU</span>
-          <span className="sc-perf-val">{fmtInt(gpuUsage)}%</span>
-          <span className="sc-perf-dim">
-            {fmtInt(gpuTemp)}°C{gpuHot ? `/HS ${fmtInt(gpuHot)}°C` : ''}
-          </span>
-          {gpuClock ? <span className="sc-perf-dim">{fmtInt(gpuClock)}MHz</span> : null}
-          {gpuPower ? <span className="sc-perf-dim">{fmtInt(gpuPower)}W</span> : null}
-          <span className="sc-perf-dim">
-            {fmt1(vramUsed)}/{fmt1(vramTotal)}GB
-          </span>
-        </div>
-      )}
     </div>
   );
 };
@@ -968,6 +941,9 @@ const PerfRibbon: React.FC<{ state?: PerfState }> = ({ state }) => {
         <span className="sc-perf-lbl is-gpu">GPU</span>
         <span className="sc-perf-val">{state?.gpuAvailable ? `${fmtInt(state.gpuUsagePct)}%` : '--'}</span>
         <span className="sc-perf-val">{state?.gpuAvailable ? `${fmtInt(state.gpuTempC)}°C` : '--'}</span>
+        {state?.gpuAvailable && state.gpuPowerW ? (
+          <span className="sc-perf-dim">{fmtInt(state.gpuPowerW)}W</span>
+        ) : null}
         <span className="sc-perf-dim">
           {state?.gpuAvailable ? `${fmt1(state.vramUsedGb)}/${fmt1(state.vramTotalGb)}GB` : '--'}
         </span>
@@ -1145,6 +1121,7 @@ const PerfCenterView: React.FC<WidgetProps<PerfState>> = ({ state, pcConnected, 
                   <span className="sc-perf-sub" title={state?.gpuName}>
                     {state?.gpuAvailable ? `${fmtInt(state.gpuTempC)}°C` : '--'}
                     {state?.gpuHotspotC ? ` · HS ${fmtInt(state.gpuHotspotC)}°C` : ''}
+                    {state?.gpuPowerW ? ` · ${fmtInt(state.gpuPowerW)}W` : ''}
                   </span>
                   <Icon name="chevron" size={14} className="sc-perf-chev" />
                 </span>

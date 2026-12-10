@@ -78,8 +78,10 @@ type gpuSnapshot struct {
 const (
 	// Keep at most 4 one-second buckets (~4s rolling window for Avg / 1% Low / Max).
 	fpsWindowSec = 4
-	// Keep at most 60 one-second summary points for the FPS detail trend charts.
-	fpsHistoryCap = 60
+	// Keep a 10-minute (600s) ring buffer for FPS detail statistics.
+	fpsSessionWindowSec = 600
+	// Downsample detail trend charts to at most 120 points to keep JSON compact.
+	fpsChartMaxPoints = 120
 	// Auto-start a fresh FPS session if a new 3D app begins after >= 30s idle.
 	fpsSessionIdleResetSec = 30
 	// Cap per-tick frame duration reads to bound memory (2048 FPS upper bound).
@@ -89,7 +91,7 @@ const (
 	maxFrameDurUS = 5_000_000
 	// Require 2 consecutive idle ticks before clearing live FPS active indicator.
 	fpsIdleClearTicks = 2
-	// Fixed-size piecewise histogram for O(1)-memory session percentiles.
+	// Fixed-size piecewise histogram for O(1)-memory rolling percentiles.
 	fpsHistBins = 256
 )
 
@@ -107,64 +109,67 @@ type FPSHistoryPoint struct {
 	FTP99Ms float64 `json:"ftP99Ms"`
 }
 
-// FPSDistBucket represents one FPS range bin in the distribution histogram.
-type FPSDistBucket struct {
-	Label string  `json:"label"`
-	Count uint64  `json:"count"`
-	Pct   float64 `json:"pct"`
-}
-
 // FPSDetailSnapshot is returned on-demand by the fps_stats action.
 type FPSDetailSnapshot struct {
-	Active         bool              `json:"active"`
-	HasData        bool              `json:"hasData"`
-	AppName        string            `json:"appName,omitempty"`
-	StartedAt      int64             `json:"startedAt,omitempty"`
-	DurationSec    int64             `json:"durationSec"`
-	TotalFrames    uint64            `json:"totalFrames"`
-	CurrentFPS     float64           `json:"currentFps"`
-	AvgFPS         float64           `json:"avgFps"`
-	Low1FPS        float64           `json:"low1Fps"`
-	Low01FPS       float64           `json:"low01Fps"`
-	MinFPS         float64           `json:"minFps"`
-	MaxFPS         float64           `json:"maxFps"`
-	FTAvgMs        float64           `json:"ftAvgMs"`
-	FTP95Ms        float64           `json:"ftP95Ms"`
-	FTP99Ms        float64           `json:"ftP99Ms"`
-	FTMaxMs        float64           `json:"ftMaxMs"`
-	StutterCount   uint64            `json:"stutterCount"`
-	Slow60Pct      float64           `json:"slow60Pct"`
-	History        []FPSHistoryPoint `json:"history"`
-	Distribution   []FPSDistBucket   `json:"distribution"`
-	GPUAvailable   bool              `json:"gpuAvailable"`
-	GPUName        string            `json:"gpuName,omitempty"`
-	GPUUsagePct    float64           `json:"gpuUsagePct"`
-	GPUTempC       float64           `json:"gpuTempC"`
-	GPUHotspotC    float64           `json:"gpuHotspotC,omitempty"`
-	GPUClockMHz    float64           `json:"gpuClockMhz,omitempty"`
-	GPUPowerW      float64           `json:"gpuPowerW,omitempty"`
-	VRAMUsedGB     float64           `json:"vramUsedGb"`
-	VRAMTotalGB    float64           `json:"vramTotalGb"`
-	UpdatedAt      int64             `json:"updatedAt"`
+	Active       bool              `json:"active"`
+	HasData      bool              `json:"hasData"`
+	AppName      string            `json:"appName,omitempty"`
+	StartedAt    int64             `json:"startedAt,omitempty"`
+	DurationSec  int64             `json:"durationSec"`
+	TotalFrames  uint64            `json:"totalFrames"`
+	CurrentFPS   float64           `json:"currentFps"`
+	AvgFPS       float64           `json:"avgFps"`
+	Low1FPS      float64           `json:"low1Fps"`
+	Low01FPS     float64           `json:"low01Fps"`
+	MinFPS       float64           `json:"minFps"`
+	MaxFPS       float64           `json:"maxFps"`
+	FTAvgMs      float64           `json:"ftAvgMs"`
+	FTP95Ms      float64           `json:"ftP95Ms"`
+	FTP99Ms      float64           `json:"ftP99Ms"`
+	FTMaxMs      float64           `json:"ftMaxMs"`
+	StutterCount uint64            `json:"stutterCount"`
+	Slow60Pct    float64           `json:"slow60Pct"`
+	History      []FPSHistoryPoint `json:"history"`
+	GPUAvailable bool              `json:"gpuAvailable"`
+	GPUName      string            `json:"gpuName,omitempty"`
+	GPUUsagePct  float64           `json:"gpuUsagePct"`
+	GPUTempC     float64           `json:"gpuTempC"`
+	GPUHotspotC  float64           `json:"gpuHotspotC,omitempty"`
+	GPUClockMHz  float64           `json:"gpuClockMhz,omitempty"`
+	GPUPowerW    float64           `json:"gpuPowerW,omitempty"`
+	VRAMUsedGB   float64           `json:"vramUsedGb"`
+	VRAMTotalGB  float64           `json:"vramTotalGb"`
+	UpdatedAt    int64             `json:"updatedAt"`
 }
 
-// fpsSession accumulates bounded O(1)-memory frame timing statistics across a gaming session.
-type fpsSession struct {
-	startedAt    int64
-	activeSec    int64
-	idleSec      int64
-	appName      string
-	totalFrames  uint64
-	totalDurUS   uint64
-	minDurUS     uint32
+// fpsRingSlot holds one 1-second slice inside the 10-minute rolling ring buffer.
+type fpsRingSlot struct {
+	point        FPSHistoryPoint
+	tickFPS      float64
+	frames       uint32
+	durUS        uint64
 	maxDurUS     uint32
-	minSecFPS    float64
-	maxSecFPS    float64
-	stutterCount uint64
-	slow60Count  uint64
-	hist         [fpsHistBins]uint64
-	history      []FPSHistoryPoint
-	// Track fallback seconds when per-frame durations are unavailable.
+	stutterCount uint32
+	slow60Count  uint32
+	fallback     bool
+	hist         [fpsHistBins]uint16
+}
+
+// fpsSession maintains a bounded 10-minute (600s) ring buffer of frame timing statistics.
+type fpsSession struct {
+	idleSec int64
+	appName string
+
+	ring  [fpsSessionWindowSec]fpsRingSlot
+	head  int // next write index [0..fpsSessionWindowSec-1]
+	count int // valid slots currently in ring [0..fpsSessionWindowSec]
+
+	// Running aggregates over the active slots in ring.
+	totalFrames    uint64
+	totalDurUS     uint64
+	stutterCount   uint64
+	slow60Count    uint64
+	hist           [fpsHistBins]uint64
 	fallbackSec    uint64
 	fallbackFPSSum float64
 }
@@ -211,34 +216,65 @@ func fpsHistBinMidUS(idx int) float64 {
 }
 
 func (s *fpsSession) recordIdle() {
-	if s.startedAt != 0 {
+	if s.count > 0 {
 		s.idleSec++
 	}
 }
 
+func (s *fpsSession) subtractSlot(old *fpsRingSlot) {
+	s.totalFrames -= uint64(old.frames)
+	s.totalDurUS -= old.durUS
+	s.stutterCount -= uint64(old.stutterCount)
+	s.slow60Count -= uint64(old.slow60Count)
+	if old.fallback {
+		s.fallbackSec--
+		s.fallbackFPSSum -= old.tickFPS
+		if s.fallbackSec == 0 || s.fallbackFPSSum < 0 {
+			s.fallbackFPSSum = 0
+		}
+	}
+	if old.frames > 0 {
+		for i := 0; i < fpsHistBins; i++ {
+			if c := old.hist[i]; c > 0 {
+				s.hist[i] -= uint64(c)
+			}
+		}
+	}
+}
+
+func (s *fpsSession) addSlot(cur *fpsRingSlot) {
+	s.totalFrames += uint64(cur.frames)
+	s.totalDurUS += cur.durUS
+	s.stutterCount += uint64(cur.stutterCount)
+	s.slow60Count += uint64(cur.slow60Count)
+	if cur.fallback {
+		s.fallbackSec++
+		s.fallbackFPSSum += cur.tickFPS
+	}
+	if cur.frames > 0 {
+		for i := 0; i < fpsHistBins; i++ {
+			if c := cur.hist[i]; c > 0 {
+				s.hist[i] += uint64(c)
+			}
+		}
+	}
+}
+
 func (s *fpsSession) recordTick(nowMs int64, tickFPS float64, durs []uint32, sortBuf *[]uint32, appName string) {
-	if s.startedAt == 0 || s.idleSec >= fpsSessionIdleResetSec {
+	if s.count == 0 || s.idleSec >= fpsSessionIdleResetSec {
 		s.reset()
-		s.startedAt = nowMs
 	}
 	s.idleSec = 0
-	s.activeSec++
 	if appName != "" {
 		s.appName = appName
 	}
 
-	if tickFPS > 0 {
-		if s.minSecFPS == 0 || tickFPS < s.minSecFPS {
-			s.minSecFPS = tickFPS
-		}
-		if tickFPS > s.maxSecFPS {
-			s.maxSecFPS = tickFPS
-		}
-	}
-
-	pt := FPSHistoryPoint{
-		TS:     nowMs,
-		FPSAvg: math.Round(tickFPS*10) / 10,
+	slot := fpsRingSlot{
+		tickFPS: tickFPS,
+		point: FPSHistoryPoint{
+			TS:     nowMs,
+			FPSAvg: math.Round(tickFPS*10) / 10,
+		},
 	}
 
 	if len(durs) > 0 {
@@ -254,24 +290,21 @@ func (s *fpsSession) recordTick(nowMs int64, tickFPS float64, durs []uint32, sor
 		stutterThreshUS := math.Max(25_000.0, refAvgUS*2.0)
 
 		for _, d := range durs {
-			s.totalFrames++
-			s.totalDurUS += uint64(d)
-			if s.minDurUS == 0 || d < s.minDurUS {
-				s.minDurUS = d
-			}
-			if d > s.maxDurUS {
-				s.maxDurUS = d
+			slot.frames++
+			slot.durUS += uint64(d)
+			if d > slot.maxDurUS {
+				slot.maxDurUS = d
 			}
 			if float64(d) > stutterThreshUS || d >= 50_000 {
-				s.stutterCount++
+				slot.stutterCount++
 			}
 			if d > 16_667 {
-				s.slow60Count++
+				slot.slow60Count++
 			}
-			s.hist[fpsHistBinIndex(d)]++
+			slot.hist[fpsHistBinIndex(d)]++
 		}
 
-		// Per-second 1% Low and P99 frame time for the 60s trend chart.
+		// Per-second 1% Low and P99 frame time for the rolling trend chart.
 		var buf []uint32
 		if sortBuf != nil {
 			buf = (*sortBuf)[:0]
@@ -291,7 +324,7 @@ func (s *fpsSession) recordTick(nowMs int64, tickFPS float64, durs []uint32, sor
 			slowSum += uint64(d)
 		}
 		if slowSum > 0 {
-			pt.FPSLow1 = math.Round((float64(slowCount)*1e6/float64(slowSum))*10) / 10
+			slot.point.FPSLow1 = math.Round((float64(slowCount)*1e6/float64(slowSum))*10) / 10
 		}
 		p99Idx := int(math.Ceil(float64(len(buf))*0.99)) - 1
 		if p99Idx < 0 {
@@ -299,27 +332,29 @@ func (s *fpsSession) recordTick(nowMs int64, tickFPS float64, durs []uint32, sor
 		} else if p99Idx >= len(buf) {
 			p99Idx = len(buf) - 1
 		}
-		pt.FTAvgMs = math.Round((tickAvgUS/1000.0)*10) / 10
-		pt.FTP99Ms = math.Round((float64(buf[p99Idx])/1000.0)*10) / 10
+		slot.point.FTAvgMs = math.Round((tickAvgUS/1000.0)*10) / 10
+		slot.point.FTP99Ms = math.Round((float64(buf[p99Idx])/1000.0)*10) / 10
 		if sortBuf != nil {
 			*sortBuf = buf
 		}
 	} else if tickFPS > 0 {
-		s.fallbackSec++
-		s.fallbackFPSSum += tickFPS
-		pt.FPSLow1 = pt.FPSAvg
-		pt.FTAvgMs = math.Round((1000.0/tickFPS)*10) / 10
-		pt.FTP99Ms = pt.FTAvgMs
+		slot.fallback = true
+		slot.point.FPSLow1 = slot.point.FPSAvg
+		slot.point.FTAvgMs = math.Round((1000.0/tickFPS)*10) / 10
+		slot.point.FTP99Ms = slot.point.FTAvgMs
 	}
 
-	s.history = append(s.history, pt)
-	if len(s.history) > fpsHistoryCap {
-		copy(s.history, s.history[len(s.history)-fpsHistoryCap:])
-		s.history = s.history[:fpsHistoryCap]
+	if s.count == fpsSessionWindowSec {
+		s.subtractSlot(&s.ring[s.head])
+	} else {
+		s.count++
 	}
+	s.ring[s.head] = slot
+	s.addSlot(&s.ring[s.head])
+	s.head = (s.head + 1) % fpsSessionWindowSec
 }
 
-func (s *fpsSession) histPercentileMs(pct float64) float64 {
+func (s *fpsSession) histPercentileMs(pct float64, maxDurUS uint32) float64 {
 	if s.totalFrames == 0 {
 		return 0
 	}
@@ -334,7 +369,7 @@ func (s *fpsSession) histPercentileMs(pct float64) float64 {
 			return math.Round((fpsHistBinMidUS(i)/1000.0)*10) / 10
 		}
 	}
-	return math.Round((float64(s.maxDurUS)/1000.0)*10) / 10
+	return math.Round((float64(maxDurUS)/1000.0)*10) / 10
 }
 
 // histSlowTailFPS computes the average FPS of the slowest `frac` (e.g. 0.01 or 0.001) of frames.
@@ -366,65 +401,88 @@ func (s *fpsSession) histSlowTailFPS(frac float64) float64 {
 	return math.Round(float64(taken) * 1e6 / durSumUS)
 }
 
-func (s *fpsSession) distribution() []FPSDistBucket {
-	type rangeDef struct {
-		label  string
-		minFPS float64 // inclusive
-		maxFPS float64 // exclusive (0 = unbounded)
+func (s *fpsSession) buildHistory(start int) []FPSHistoryPoint {
+	if s.count == 0 {
+		return nil
 	}
-	ranges := []rangeDef{
-		{label: "<30", minFPS: 0, maxFPS: 30},
-		{label: "30-60", minFPS: 30, maxFPS: 60},
-		{label: "60-90", minFPS: 60, maxFPS: 90},
-		{label: "90-120", minFPS: 90, maxFPS: 120},
-		{label: "120-165", minFPS: 120, maxFPS: 165},
-		{label: "165-240", minFPS: 165, maxFPS: 240},
-		{label: "240+", minFPS: 240, maxFPS: 0},
-	}
-	out := make([]FPSDistBucket, len(ranges))
-	for i, r := range ranges {
-		out[i].Label = r.label
-	}
-	if s.totalFrames == 0 {
+	if s.count <= fpsChartMaxPoints {
+		out := make([]FPSHistoryPoint, s.count)
+		for i := 0; i < s.count; i++ {
+			out[i] = s.ring[(start+i)%fpsSessionWindowSec].point
+		}
 		return out
 	}
-	for i := 0; i < fpsHistBins; i++ {
-		c := s.hist[i]
-		if c == 0 {
-			continue
+
+	out := make([]FPSHistoryPoint, fpsChartMaxPoints)
+	for b := 0; b < fpsChartMaxPoints; b++ {
+		lo := b * s.count / fpsChartMaxPoints
+		hi := (b + 1) * s.count / fpsChartMaxPoints
+		if hi <= lo {
+			hi = lo + 1
 		}
-		fps := 1e6 / fpsHistBinMidUS(i)
-		for ri, r := range ranges {
-			if fps >= r.minFPS && (r.maxFPS == 0 || fps < r.maxFPS) {
-				out[ri].Count += c
-				break
+		var fpsSum, ftSum float64
+		var minLow1, maxP99 float64
+		var lastTS int64
+		for i := lo; i < hi; i++ {
+			p := s.ring[(start+i)%fpsSessionWindowSec].point
+			fpsSum += p.FPSAvg
+			ftSum += p.FTAvgMs
+			if i == lo || (p.FPSLow1 > 0 && (minLow1 == 0 || p.FPSLow1 < minLow1)) {
+				minLow1 = p.FPSLow1
 			}
+			if p.FTP99Ms > maxP99 {
+				maxP99 = p.FTP99Ms
+			}
+			lastTS = p.TS
 		}
-	}
-	for i := range out {
-		out[i].Pct = math.Round((float64(out[i].Count)/float64(s.totalFrames))*1000) / 10
+		n := float64(hi - lo)
+		out[b] = FPSHistoryPoint{
+			TS:      lastTS,
+			FPSAvg:  math.Round((fpsSum/n)*10) / 10,
+			FPSLow1: math.Round(minLow1*10) / 10,
+			FTAvgMs: math.Round((ftSum/n)*10) / 10,
+			FTP99Ms: math.Round(maxP99*10) / 10,
+		}
 	}
 	return out
 }
 
 func (s *fpsSession) buildDetail(active bool, curFPS float64, lastGPU gpuSnapshot) FPSDetailSnapshot {
-	histCopy := make([]FPSHistoryPoint, len(s.history))
-	copy(histCopy, s.history)
+	start := (s.head - s.count + fpsSessionWindowSec) % fpsSessionWindowSec
+	var startedAt int64
+	var minSecFPS, maxSecFPS float64
+	var maxDurUS uint32
+	if s.count > 0 {
+		startedAt = s.ring[start].point.TS
+		for i := 0; i < s.count; i++ {
+			sl := &s.ring[(start+i)%fpsSessionWindowSec]
+			if sl.tickFPS > 0 {
+				if minSecFPS == 0 || sl.tickFPS < minSecFPS {
+					minSecFPS = sl.tickFPS
+				}
+				if sl.tickFPS > maxSecFPS {
+					maxSecFPS = sl.tickFPS
+				}
+			}
+			if sl.maxDurUS > maxDurUS {
+				maxDurUS = sl.maxDurUS
+			}
+		}
+	}
 
 	hasData := s.totalFrames > 0 || s.fallbackSec > 0
 	out := FPSDetailSnapshot{
 		Active:       active,
 		HasData:      hasData,
 		AppName:      s.appName,
-		StartedAt:    s.startedAt,
-		DurationSec:  s.activeSec,
+		StartedAt:    startedAt,
+		DurationSec:  int64(s.count),
 		TotalFrames:  s.totalFrames,
 		CurrentFPS:   math.Round(curFPS),
-		MinFPS:       math.Round(s.minSecFPS),
-		MaxFPS:       math.Round(s.maxSecFPS),
+		MinFPS:       math.Round(minSecFPS),
+		MaxFPS:       math.Round(maxSecFPS),
 		StutterCount: s.stutterCount,
-		History:      histCopy,
-		Distribution: s.distribution(),
+		History:      s.buildHistory(start),
 		GPUAvailable: lastGPU.Available,
 		GPUName:      lastGPU.Name,
 		GPUUsagePct:  lastGPU.UsagePct,
@@ -442,9 +500,9 @@ func (s *fpsSession) buildDetail(active bool, curFPS float64, lastGPU gpuSnapsho
 		out.Low1FPS = s.histSlowTailFPS(0.01)
 		out.Low01FPS = s.histSlowTailFPS(0.001)
 		out.FTAvgMs = math.Round((float64(s.totalDurUS)/float64(s.totalFrames)/1000.0)*10) / 10
-		out.FTP95Ms = s.histPercentileMs(0.95)
-		out.FTP99Ms = s.histPercentileMs(0.99)
-		out.FTMaxMs = math.Round((float64(s.maxDurUS)/1000.0)*10) / 10
+		out.FTP95Ms = s.histPercentileMs(0.95, maxDurUS)
+		out.FTP99Ms = s.histPercentileMs(0.99, maxDurUS)
+		out.FTMaxMs = math.Round((float64(maxDurUS)/1000.0)*10) / 10
 		out.Slow60Pct = math.Round((float64(s.slow60Count)/float64(s.totalFrames))*1000) / 10
 	} else if s.fallbackSec > 0 {
 		avg := s.fallbackFPSSum / float64(s.fallbackSec)
@@ -753,7 +811,7 @@ func (c *adlCollector) Sample() gpuSnapshot {
 		if gotFrames {
 			c.fpsIdleCnt = 0
 			appName := ""
-			if c.session.startedAt == 0 || c.session.idleSec >= fpsSessionIdleResetSec || c.session.activeSec%5 == 0 {
+			if c.session.count == 0 || c.session.idleSec >= fpsSessionIdleResetSec || c.session.head%5 == 0 {
 				appName = foregroundProcessName()
 			}
 			c.session.recordTick(nowMs, tickFPS, tickDurs, &c.sortBuf, appName)

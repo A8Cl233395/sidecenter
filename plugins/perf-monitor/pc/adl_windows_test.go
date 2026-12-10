@@ -128,33 +128,53 @@ func TestFPSSession_PercentilesAndHistogram(t *testing.T) {
 	if len(d.History) != 10 {
 		t.Fatalf("expected 10 history points, got %d", len(d.History))
 	}
-	if len(d.Distribution) != 7 {
-		t.Fatalf("expected 7 distribution buckets, got %d", len(d.Distribution))
-	}
-	var distTotal uint64
-	for _, b := range d.Distribution {
-		distTotal += b.Count
-	}
-	if distTotal != 1000 {
-		t.Fatalf("distribution counts should sum to 1000, got %d", distTotal)
-	}
 }
 
-func TestFPSSession_HistoryCapAndIdleReset(t *testing.T) {
+func TestFPSSession_RingBufferEvictionAndIdleReset(t *testing.T) {
 	var s fpsSession
 	var sortBuf []uint32
-	durs := []uint32{10_000, 10_000}
-	for i := 0; i < fpsHistoryCap+20; i++ {
-		s.recordTick(int64(i+1)*1000, 100, durs, &sortBuf, "game.exe")
+
+	// First 5 ticks: slow 25 FPS (40ms) with a 100ms stutter spike.
+	slowDurs := []uint32{40_000, 100_000}
+	for i := 0; i < 5; i++ {
+		s.recordTick(int64(i+1)*1000, 25, slowDurs, &sortBuf, "game.exe")
 	}
-	if len(s.history) != fpsHistoryCap {
-		t.Fatalf("expected capped history %d, got %d", fpsHistoryCap, len(s.history))
+
+	// Next 600 ticks (full 10m window): steady 100 FPS (10ms), which must evict all 5 slow ticks.
+	fastDurs := []uint32{10_000, 10_000}
+	for i := 0; i < fpsSessionWindowSec; i++ {
+		s.recordTick(int64(i+6)*1000, 100, fastDurs, &sortBuf, "game.exe")
 	}
+
+	d := s.buildDetail(true, 100, gpuSnapshot{Available: true})
+	if d.DurationSec != fpsSessionWindowSec {
+		t.Fatalf("expected rolling duration %d, got %d", fpsSessionWindowSec, d.DurationSec)
+	}
+	if d.TotalFrames != uint64(fpsSessionWindowSec*len(fastDurs)) {
+		t.Fatalf("expected %d frames after eviction, got %d", fpsSessionWindowSec*len(fastDurs), d.TotalFrames)
+	}
+	if d.StutterCount != 0 {
+		t.Fatalf("expected old stutters evicted (0), got %d", d.StutterCount)
+	}
+	if d.MinFPS != 100 || d.MaxFPS != 100 || d.AvgFPS != 100 {
+		t.Fatalf("expected evicted window to be steady 100 FPS, got min=%v avg=%v max=%v", d.MinFPS, d.AvgFPS, d.MaxFPS)
+	}
+	if d.FTMaxMs != 10 {
+		t.Fatalf("expected old 100ms spike evicted (FTMaxMs=10), got %v", d.FTMaxMs)
+	}
+	if d.StartedAt != 6*1000 {
+		t.Fatalf("expected StartedAt=6000 (oldest slot in ring), got %d", d.StartedAt)
+	}
+	if len(d.History) != fpsChartMaxPoints {
+		t.Fatalf("expected downsampled history %d, got %d", fpsChartMaxPoints, len(d.History))
+	}
+
 	for i := 0; i < fpsSessionIdleResetSec; i++ {
 		s.recordIdle()
 	}
 	s.recordTick(999_000, 120, []uint32{8_333}, &sortBuf, "other.exe")
-	if s.totalFrames != 1 || s.appName != "other.exe" || len(s.history) != 1 {
-		t.Fatalf("expected session auto-reset after idle, got frames=%d app=%q hist=%d", s.totalFrames, s.appName, len(s.history))
+	d2 := s.buildDetail(true, 120, gpuSnapshot{Available: true})
+	if d2.TotalFrames != 1 || d2.AppName != "other.exe" || len(d2.History) != 1 || d2.DurationSec != 1 {
+		t.Fatalf("expected session auto-reset after idle, got %+v", d2)
 	}
 }
