@@ -26,6 +26,7 @@ func main() {
 	token := flag.String("token", envOr("SIDECENTER_TOKEN", DefaultToken), "Optional shared auth token")
 	insecure := flag.Bool("insecure", os.Getenv("SIDECENTER_INSECURE") == "1", "Skip TLS certificate verification when connecting to Hub")
 	noTray := flag.Bool("no-tray", false, "Disable system tray icon (headless console mode)")
+	registerEmbeddedServerFlags()
 	flag.Parse()
 
 	logPath := setupLogging(*noTray)
@@ -33,8 +34,20 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	agent := pc.NewAgent(*hubURL, *token, *insecure)
-	log.Printf("[pc] starting SideCenter PC Agent -> %s", *hubURL)
+	effectiveHubURL := *hubURL
+	effectiveInsecure := *insecure
+	embeddedHubURL, embInsecure, stopServer, err := startEmbeddedServer(ctx, *token, *insecure)
+	if err != nil {
+		log.Fatalf("[pc] failed to start embedded server: %v", err)
+	}
+	defer stopServer()
+	if embeddedHubURL != "" {
+		effectiveHubURL = embeddedHubURL
+		effectiveInsecure = embInsecure
+	}
+
+	agent := pc.NewAgent(effectiveHubURL, *token, effectiveInsecure)
+	log.Printf("[pc] starting SideCenter PC Agent -> %s", effectiveHubURL)
 
 	if *noTray {
 		if err := agent.Run(ctx); err != nil && err != context.Canceled {
@@ -44,7 +57,7 @@ func main() {
 	}
 
 	agentDone := make(chan struct{})
-	webURL := deriveWebURL(*hubURL, *token)
+	webURL := deriveWebURL(effectiveHubURL, *token)
 	runWithTray(ctx, stop, agentDone, webURL, logPath, func(setStatus func(bool)) {
 		agent.SetStatusCallback(setStatus)
 		go func() {
