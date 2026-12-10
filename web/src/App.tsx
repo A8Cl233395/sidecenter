@@ -43,8 +43,7 @@ export const App: React.FC = () => {
   const swipeRef = useRef<{
     x: number;
     y: number;
-    scrollEl: HTMLElement | null;
-    startScrollTop: number;
+    target: Node | null;
   } | null>(null);
 
   useEffect(() => {
@@ -152,16 +151,26 @@ export const App: React.FC = () => {
     }
   };
 
-  const findScrollableAncestor = (target: EventTarget | null, boundary: HTMLElement): HTMLElement | null => {
-    let el = target instanceof HTMLElement ? target : null;
+  const shouldIgnoreStageSwipe = (target: EventTarget | null, boundary: HTMLElement): boolean => {
+    let el: Element | null =
+      target instanceof Element
+        ? target
+        : target instanceof Node
+          ? target.parentElement
+          : null;
     while (el && el !== boundary) {
-      if (el.scrollHeight > el.clientHeight + 2) {
-        const oy = window.getComputedStyle(el).overflowY;
-        if (oy === 'auto' || oy === 'scroll') return el;
+      if (el.matches('input, textarea, select, [data-no-swipe]')) {
+        return true;
+      }
+      const style = window.getComputedStyle(el);
+      const oy = style.overflowY;
+      const ox = style.overflowX;
+      if (oy === 'auto' || oy === 'scroll' || ox === 'auto' || ox === 'scroll') {
+        return true;
       }
       el = el.parentElement;
     }
-    return null;
+    return false;
   };
 
   const handleStageTouchStart = (e: React.TouchEvent<HTMLElement>) => {
@@ -169,14 +178,29 @@ export const App: React.FC = () => {
       swipeRef.current = null;
       return;
     }
+    if (shouldIgnoreStageSwipe(e.target, e.currentTarget)) {
+      swipeRef.current = null;
+      return;
+    }
     const t = e.touches[0];
-    const scrollEl = findScrollableAncestor(e.target, e.currentTarget);
     swipeRef.current = {
       x: t.clientX,
       y: t.clientY,
-      scrollEl,
-      startScrollTop: scrollEl ? scrollEl.scrollTop : 0,
+      target: e.target instanceof Node ? e.target : null,
     };
+  };
+
+  const handleStageTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    if (e.touches.length !== 1) {
+      swipeRef.current = null;
+    }
+  };
+
+  const handleStageScrollCapture = (e: React.UIEvent<HTMLElement>) => {
+    const start = swipeRef.current;
+    if (start?.target && e.target instanceof Node && e.target.contains(start.target)) {
+      swipeRef.current = null;
+    }
   };
 
   const handleStageTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
@@ -188,12 +212,6 @@ export const App: React.FC = () => {
     const dx = t.clientX - start.x;
     const dy = t.clientY - start.y;
     if (Math.abs(dy) < 48 || Math.abs(dy) < Math.abs(dx) * 1.25) return;
-
-    if (start.scrollEl) {
-      if (Math.abs(start.scrollEl.scrollTop - start.startScrollTop) > 2) return;
-      if (dy > 0 && start.startScrollTop > 2) return;
-      if (dy < 0 && start.startScrollTop + start.scrollEl.clientHeight < start.scrollEl.scrollHeight - 2) return;
-    }
 
     const nextIdx =
       dy < 0
@@ -276,7 +294,9 @@ export const App: React.FC = () => {
         <main
           className="sc-center-stage"
           onTouchStart={handleStageTouchStart}
+          onTouchMove={handleStageTouchMove}
           onTouchEnd={handleStageTouchEnd}
+          onScrollCapture={handleStageScrollCapture}
           onTouchCancel={() => {
             swipeRef.current = null;
           }}
