@@ -1,35 +1,27 @@
 package pc
 
 import (
-	"bufio"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os/exec"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 
 	"sidecenter/pkg/plugin"
 )
 
-//go:embed smtc_worker.ps1
-var smtcWorkerScript string
-
 // MediaState represents the live Windows SMTC media state published by PC Agent.
 type MediaState struct {
-	HasSession  bool    `json:"hasSession"`
-	SongID      string  `json:"songId,omitempty"`
-	Source      string  `json:"source,omitempty"` // "netease" or "smtc"
-	Title       string  `json:"title"`
-	Artist      string  `json:"artist"`
-	Album       string  `json:"album"`
-	AppID       string  `json:"appId"`
-	Status      string  `json:"status"`
+	HasSession        bool    `json:"hasSession"`
+	SongID            string  `json:"songId,omitempty"`
+	Source            string  `json:"source,omitempty"` // "netease" or "smtc"
+	Title             string  `json:"title"`
+	Artist            string  `json:"artist"`
+	Album             string  `json:"album"`
+	AppID             string  `json:"appId"`
+	Status            string  `json:"status"`
 	PositionSec       float64 `json:"positionSec"`
 	PositionUpdatedAt int64   `json:"positionUpdatedAt,omitempty"`
 	DurationSec       float64 `json:"durationSec"`
@@ -40,11 +32,10 @@ type MediaState struct {
 
 type smtcPlugin struct {
 	mu      sync.Mutex
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	scanner *bufio.Scanner
+	client  *smtcClient
 	pcCtx   plugin.PCContext
-	lastRaw string
+	hasLast bool
+	lastRaw MediaState
 
 	// Cached NetEase 3.x enrichment + local playback clock (when SMTC timeline is 0)
 	ncmKey        string
@@ -72,19 +63,18 @@ func (p *smtcPlugin) Start(ctx context.Context, pctx plugin.PCContext) error {
 		return ctx.Err()
 	}
 
-	if err := p.ensureWorker(ctx); err != nil {
-		pctx.Logf("failed to start SMTC worker: %v", err)
-	}
+	defer p.closeClient()
 
 	for {
-		// Sleep when no Web Display is connected.
+		// Sleep completely when no Web Display is connected.
 		if !pctx.WaitDisplays(ctx) {
-			p.stopWorker()
 			return ctx.Err()
 		}
 		// Force fresh publish on wake.
-		p.lastRaw = ""
+		p.mu.Lock()
+		p.hasLast = false
 		p.ncmMisses = 0
+		p.mu.Unlock()
 		p.pollAndPublish(ctx)
 
 		ticker := time.NewTicker(1 * time.Second)
@@ -97,11 +87,11 @@ func (p *smtcPlugin) Start(ctx context.Context, pctx plugin.PCContext) error {
 				p.pollAndPublish(ctx)
 			case <-ctx.Done():
 				ticker.Stop()
-				p.stopWorker()
 				return ctx.Err()
 			}
 		}
 		ticker.Stop()
+		p.closeClient()
 	}
 }
 
@@ -115,54 +105,52 @@ func (p *smtcPlugin) HandleAction(ctx context.Context, action string, _ json.Raw
 		return nil, fmt.Errorf("unsupported media-smtc action: %s", action)
 	}
 
-	line, err := p.roundTrip(ctx, "action:"+action)
+	cli := p.getClient()
+	ok, st, err := cli.Action(ctx, action)
 	if err != nil {
 		return nil, err
 	}
-	var resp struct {
-		OK    bool        `json:"ok"`
-		Error string      `json:"error"`
-		State *MediaState `json:"state"`
+
+	p.mu.Lock()
+	p.lastRaw = st
+	p.hasLast = true
+	p.enrichStateLocked(&st)
+	p.mu.Unlock()
+
+	st.UpdatedAt = time.Now().UnixMilli()
+	if p.pcCtx != nil {
+		p.pcCtx.PublishState(st)
 	}
-	if err := json.Unmarshal([]byte(line), &resp); err != nil {
-		return nil, fmt.Errorf("invalid worker response: %w", err)
-	}
-	if resp.State != nil {
-		p.enrichState(resp.State)
-		resp.State.UpdatedAt = time.Now().UnixMilli()
-		if p.pcCtx != nil {
-			p.pcCtx.PublishState(resp.State)
-		}
-	}
-	if !resp.OK {
-		if resp.Error == "" {
-			resp.Error = "media action rejected by player"
-		}
-		return nil, errors.New(resp.Error)
+	if !ok {
+		return nil, errors.New("media action rejected by player")
 	}
 	return map[string]any{"action": action, "ok": true}, nil
 }
 
 func (p *smtcPlugin) pollAndPublish(ctx context.Context) {
-	line, err := p.roundTrip(ctx, "poll")
+	cli := p.getClient()
+	st, err := cli.Poll(ctx)
 	if err != nil {
 		return
 	}
+
+	p.mu.Lock()
 	// Only publish when the raw SMTC snapshot changes (track/status/seek/rate/display wake),
 	// OR when a recent NetEase track change missed webdb.dat (NetEase flushes historyTracks
 	// slightly after updating SMTC, while its SMTC position stays 0 so raw snapshots stay identical).
-	sameRaw := line == p.lastRaw
+	sameRaw := p.hasLast && st == p.lastRaw
 	needsNeteaseRetry := p.ncmKey != "" && p.ncmTrack == nil && p.ncmMisses < maxNeteaseLookupRetries
 	if sameRaw && !needsNeteaseRetry {
+		p.mu.Unlock()
 		return
 	}
-	var st MediaState
-	if err := json.Unmarshal([]byte(line), &st); err != nil {
-		return
-	}
-	p.lastRaw = line
-	p.enrichState(&st)
-	if sameRaw && p.ncmTrack == nil {
+	p.lastRaw = st
+	p.hasLast = true
+	p.enrichStateLocked(&st)
+	skipPublish := sameRaw && p.ncmTrack == nil
+	p.mu.Unlock()
+
+	if skipPublish {
 		// Retry still missed webdb.dat; skip republishing identical state.
 		return
 	}
@@ -172,9 +160,9 @@ func (p *smtcPlugin) pollAndPublish(ctx context.Context) {
 	}
 }
 
-// enrichState extrapolates SMTC timeline position to "now" and fills in missing
+// enrichStateLocked extrapolates SMTC timeline position to "now" and fills in missing
 // Album, CoverURL, SongID, Duration, and Playback Position for NetEase Cloud Music 3.x.
-func (p *smtcPlugin) enrichState(st *MediaState) {
+func (p *smtcPlugin) enrichStateLocked(st *MediaState) {
 	now := time.Now()
 	if !st.HasSession {
 		p.ncmKey = ""
@@ -271,86 +259,21 @@ func (p *smtcPlugin) enrichState(st *MediaState) {
 	p.lastPlayState = st.Status
 }
 
-func (p *smtcPlugin) ensureWorker(ctx context.Context) error {
-	if p.cmd != nil && p.stdin != nil && p.scanner != nil {
-		return nil
-	}
-	// Windows PowerShell 5.1 has built-in WinRT support without external modules.
-	cmd := exec.CommandContext(ctx, "powershell.exe",
-		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-		"-Command", smtcWorkerScript,
-	)
-	hideChildWindow(cmd)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-
-	p.cmd = cmd
-	p.stdin = stdin
-	p.scanner = scanner
-	return nil
-}
-
-func (p *smtcPlugin) stopWorker() {
+func (p *smtcPlugin) getClient() *smtcClient {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.stdin != nil {
-		_, _ = io.WriteString(p.stdin, "quit\n")
-		_ = p.stdin.Close()
-		p.stdin = nil
+	if p.client == nil {
+		p.client = newSMTCClient()
 	}
-	if p.cmd != nil && p.cmd.Process != nil {
-		_ = p.cmd.Process.Kill()
-		_ = p.cmd.Wait()
-		p.cmd = nil
-	}
-	p.scanner = nil
+	return p.client
 }
 
-func (p *smtcPlugin) roundTrip(ctx context.Context, req string) (string, error) {
+func (p *smtcPlugin) closeClient() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if err := p.ensureWorker(ctx); err != nil {
-		return "", err
+	cli := p.client
+	p.client = nil
+	p.mu.Unlock()
+	if cli != nil {
+		cli.Close()
 	}
-	if _, err := io.WriteString(p.stdin, req+"\n"); err != nil {
-		p.resetWorkerLocked()
-		return "", err
-	}
-	for p.scanner.Scan() {
-		line := strings.TrimSpace(p.scanner.Text())
-		if strings.HasPrefix(line, "{") {
-			return line, nil
-		}
-	}
-	err := p.scanner.Err()
-	p.resetWorkerLocked()
-	if err == nil {
-		err = io.EOF
-	}
-	return "", err
-}
-
-func (p *smtcPlugin) resetWorkerLocked() {
-	if p.stdin != nil {
-		_ = p.stdin.Close()
-		p.stdin = nil
-	}
-	if p.cmd != nil && p.cmd.Process != nil {
-		_ = p.cmd.Process.Kill()
-		_ = p.cmd.Wait()
-		p.cmd = nil
-	}
-	p.scanner = nil
 }
