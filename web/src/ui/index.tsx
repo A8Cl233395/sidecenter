@@ -32,6 +32,7 @@ export type IconName =
   | 'chevron'
   | 'external'
   | 'drag'
+  | 'settings'
   | 'plus'
   | 'minus'
   | 'mic'
@@ -43,7 +44,8 @@ export type IconName =
   | 'music'
   | 'perf'
   | 'opencode'
-  | 'oopz';
+  | 'oopz'
+  | 'usage';
 
 const STROKE = {
   fill: 'none',
@@ -112,6 +114,20 @@ function iconBody(name: IconName): React.ReactNode {
           <line x1="5" y1="8" x2="19" y2="8" />
           <line x1="5" y1="12" x2="19" y2="12" />
           <line x1="5" y1="16" x2="19" y2="16" />
+        </g>
+      );
+    case 'settings':
+      return (
+        <g {...STROKE}>
+          <line x1="4" y1="6" x2="13" y2="6" />
+          <line x1="17" y1="6" x2="20" y2="6" />
+          <rect x="13" y="4" width="4" height="4" />
+          <line x1="4" y1="12" x2="7" y2="12" />
+          <line x1="11" y1="12" x2="20" y2="12" />
+          <rect x="7" y="10" width="4" height="4" />
+          <line x1="4" y1="18" x2="13" y2="18" />
+          <line x1="17" y1="18" x2="20" y2="18" />
+          <rect x="13" y="16" width="4" height="4" />
         </g>
       );
     case 'plus':
@@ -185,6 +201,14 @@ function iconBody(name: IconName): React.ReactNode {
             d="M8.5 9.1l2.1 2.1L6.8 15h8.7v3h-11L3 16.5v-1.9l5.5-5.5Z"
           />
           <rect x="17.5" y="15" width="3" height="3" fill="var(--accent-text)" />
+        </g>
+      );
+    case 'usage':
+      return (
+        <g>
+          <rect fill="currentColor" x="4" y="13" width="4" height="7" />
+          <rect fill="currentColor" x="10" y="8" width="4" height="12" />
+          <rect fill="currentColor" x="16" y="4" width="4" height="16" />
         </g>
       );
   }

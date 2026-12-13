@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { KeepAwakeStatus } from '../sdk/keepAwake';
 import type {
   CenterLayoutMode,
@@ -16,6 +16,11 @@ interface LayoutDrawerProps {
   allBackgrounds: ResolvedBackground[];
   layout: LayoutConfig;
   keepAwakeStatus: KeepAwakeStatus;
+  states: Record<string, unknown>;
+  pcConnected: boolean;
+  hubConnected: boolean;
+  onInvoke: (plugin: string, action: string, payload?: unknown) => Promise<unknown>;
+  onNavigate: (target: string) => void;
   onChange: (next: LayoutConfig) => void;
   onReset: () => void;
 }
@@ -44,11 +49,28 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
   allBackgrounds,
   layout,
   keepAwakeStatus,
+  states,
+  pcConnected,
+  hubConnected,
+  onInvoke,
+  onNavigate,
   onChange,
   onReset,
 }) => {
   const [drag, setDrag] = useState<DragState | null>(null);
+  const [settingsPluginId, setSettingsPluginId] = useState<string | null>(null);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  useEffect(() => {
+    if (!open) {
+      setSettingsPluginId(null);
+    }
+  }, [open]);
+
+  const activeSettingsBg = settingsPluginId
+    ? allBackgrounds.find((b) => b.pluginId === settingsPluginId && b.SettingsComponent) ?? null
+    : null;
+  const SettingsComp = activeSettingsBg?.SettingsComponent;
 
   const centerAll = allSlots.filter((s) => s.zone === 'center');
   const rightAll = allSlots.filter((s) => s.zone === 'right');
@@ -78,27 +100,6 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
       right: nextRight,
       bottom: nextBottom,
       activeCenter: nextActiveCenter,
-    });
-  };
-
-  const stopPluginCompletely = (pluginId: string) => {
-    const pluginSlotIds = new Set(
-      allSlots.filter((s) => s.pluginId === pluginId).map((s) => s.slotId)
-    );
-    const nextCenter = layout.center.filter((id) => !pluginSlotIds.has(id));
-    const nextRight = layout.right.filter((id) => !pluginSlotIds.has(id));
-    const nextBottom = pluginSlotIds.has(layout.bottom) ? '' : layout.bottom;
-    const nextActiveCenter = nextCenter.includes(layout.activeCenter)
-      ? layout.activeCenter
-      : nextCenter[0] || '';
-    const nextBackgrounds = layout.backgrounds.filter((id) => id !== pluginId);
-    onChange({
-      ...layout,
-      center: nextCenter,
-      right: nextRight,
-      bottom: nextBottom,
-      activeCenter: nextActiveCenter,
-      backgrounds: nextBackgrounds,
     });
   };
 
@@ -263,15 +264,18 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
     <>
       {open && <div className="sc-drawer-backdrop" onClick={onClose} aria-hidden="true" />}
       <aside className={`sc-drawer ${open ? 'is-open' : ''}`} aria-hidden={!open}>
-        <div className="sc-drawer-header">
-          <div className="sc-drawer-heading">
-            <Kicker>LAYOUT</Kicker>
-            <div className="sc-drawer-title">Display &amp; Layout</div>
-          </div>
-          <IconBtn icon="close" label="Close layout settings" onClick={onClose} />
-        </div>
+        <div className="sc-drawer-viewport">
+          <div className={`sc-drawer-track ${activeSettingsBg ? 'is-settings' : ''}`}>
+            <div className="sc-drawer-page" aria-hidden={Boolean(activeSettingsBg)}>
+              <div className="sc-drawer-header">
+                <div className="sc-drawer-heading">
+                  <Kicker>LAYOUT</Kicker>
+                  <div className="sc-drawer-title">Display &amp; Layout</div>
+                </div>
+                <IconBtn icon="close" label="Close layout settings" onClick={onClose} />
+              </div>
 
-        <div className="sc-drawer-body">
+              <div className="sc-drawer-body">
           {/* DISPLAY */}
           <section className="sc-drawer-sec">
             <div className="sc-drawer-sec-title">
@@ -429,15 +433,12 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
                           Hide UI
                         </Btn>
                       )}
-                      {(bgOn || visibleUiCount > 0) && (
-                        <ConfirmBtn
-                          size="sm"
-                          variant="ghost"
-                          confirmLabel="Confirm"
-                          onConfirm={() => stopPluginCompletely(bg.pluginId)}
-                        >
-                          Stop All
-                        </ConfirmBtn>
+                      {bg.SettingsComponent && (
+                        <IconBtn
+                          icon="settings"
+                          label={`Configure ${bg.label}`}
+                          onClick={() => setSettingsPluginId(bg.pluginId)}
+                        />
                       )}
                       <Toggle
                         checked={bgOn}
@@ -488,15 +489,47 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
               );
             })}
           </section>
-        </div>
+              </div>
 
-        <div className="sc-drawer-footer">
-          <ConfirmBtn variant="secondary" confirmLabel="Tap again to reset" onConfirm={onReset}>
-            Reset Default
-          </ConfirmBtn>
-          <Btn variant="primary" onClick={onClose}>
-            Done
-          </Btn>
+              <div className="sc-drawer-footer">
+                <ConfirmBtn variant="secondary" confirmLabel="Tap again to reset" onConfirm={onReset}>
+                  Reset Default
+                </ConfirmBtn>
+                <Btn variant="primary" onClick={onClose}>
+                  Done
+                </Btn>
+              </div>
+            </div>
+
+            <div className="sc-drawer-page" aria-hidden={!activeSettingsBg}>
+              <div className="sc-drawer-header sc-drawer-header-sub">
+                <IconBtn
+                  icon="back"
+                  label="Back to layout settings"
+                  onClick={() => setSettingsPluginId(null)}
+                />
+                <div className="sc-drawer-heading">
+                  <Kicker>BG SETTINGS</Kicker>
+                  <div className="sc-drawer-title">{activeSettingsBg?.label ?? ''}</div>
+                </div>
+                <IconBtn icon="close" label="Close settings" onClick={onClose} />
+              </div>
+
+              <div className="sc-drawer-body">
+                {activeSettingsBg && SettingsComp && (
+                  <SettingsComp
+                    state={states[activeSettingsBg.pluginId]}
+                    pcConnected={pcConnected}
+                    hubConnected={hubConnected}
+                    invoke={(action, payload) => onInvoke(activeSettingsBg.pluginId, action, payload)}
+                    navigate={onNavigate}
+                    enabled={layout.backgrounds.includes(activeSettingsBg.pluginId)}
+                    setEnabled={(next) => toggleBackground(activeSettingsBg.pluginId, next)}
+                  />
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       </aside>
     </>

@@ -4,4 +4,5 @@ package server
 
 import (
 	_ "sidecenter/plugins/media-smtc/server"
+	_ "sidecenter/plugins/usage/server"
 )

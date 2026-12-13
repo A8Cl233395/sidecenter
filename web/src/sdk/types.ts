@@ -28,6 +28,13 @@ export interface SlotRegistration<TState = unknown> {
   Component: React.FC<WidgetProps<TState>>;
 }
 
+export interface BackgroundSettingsProps<TState = unknown> extends WidgetProps<TState> {
+  /** Whether this background service is currently enabled */
+  enabled: boolean;
+  /** Toggle this background service on or off */
+  setEnabled: (next: boolean) => void;
+}
+
 export interface BackgroundRegistration<TState = unknown> {
   /** Short uppercase label shown in the Background Services section */
   label?: string;
@@ -37,6 +44,8 @@ export interface BackgroundRegistration<TState = unknown> {
   defaultEnabled?: boolean;
   /** Headless (or overlay) component mounted outside .sc-deck while enabled */
   Component: React.FC<WidgetProps<TState>>;
+  /** Optional settings page rendered inside the Layout Drawer for this background service */
+  SettingsComponent?: React.FC<BackgroundSettingsProps<TState>>;
 }
 
 export interface WebPlugin<TState = unknown> {
@@ -54,6 +63,7 @@ export interface ResolvedBackground {
   description: string;
   defaultEnabled: boolean;
   Component: React.FC<WidgetProps<any>>;
+  SettingsComponent?: React.FC<BackgroundSettingsProps<any>>;
 }
 
 export interface ResolvedSlot {

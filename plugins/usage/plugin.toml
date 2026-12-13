@@ -1,0 +1,4 @@
+id = "usage"
+name = "AI Quota"
+enabled = true
+order = 18

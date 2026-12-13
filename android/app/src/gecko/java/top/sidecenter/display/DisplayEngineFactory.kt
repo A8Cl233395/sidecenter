@@ -51,6 +51,7 @@ object DisplayEngineFactory {
             val rt = getOrCreateRuntime(context)
             val settings = GeckoSessionSettings.Builder()
                 .usePrivateMode(false)
+                .userAgentOverride("${GeckoSession.getDefaultUserAgent()} SideCenterApp")
                 .build()
             val next = GeckoSession(settings)
             next.navigationDelegate = object : GeckoSession.NavigationDelegate {

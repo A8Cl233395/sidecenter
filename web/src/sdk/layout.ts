@@ -33,6 +33,7 @@ export function resolveAllBackgrounds(plugins: WebPlugin<any>[]): ResolvedBackgr
       description: p.background.description || '',
       defaultEnabled: p.background.defaultEnabled !== false,
       Component: p.background.Component,
+      SettingsComponent: p.background.SettingsComponent,
     });
   }
   return out;

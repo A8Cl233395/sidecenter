@@ -23,6 +23,7 @@ object DisplayEngineFactory {
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
+            settings.userAgentString = "${settings.userAgentString} SideCenterApp"
             webViewClient = WebViewClient()
             webChromeClient = WebChromeClient()
         }

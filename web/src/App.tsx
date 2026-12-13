@@ -23,12 +23,22 @@ const PIXEL_SHIFT_PATH: ReadonlyArray<readonly [number, number]> = [
   [3, -4],
 ];
 
+function isRunningInApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.matchMedia('(display-mode: standalone)').matches) return true;
+  if (window.matchMedia('(display-mode: fullscreen)').matches) return true;
+  if ((navigator as Navigator & { standalone?: boolean }).standalone === true) return true;
+  if (/;\s*wv\)|SideCenterApp/i.test(navigator.userAgent)) return true;
+  return false;
+}
+
 export const App: React.FC = () => {
   const { hubConnected, pcConnected, states, notifications, dismissNotification, invokeAction } = useSideCenter();
 
   const allSlots = useMemo(() => resolveAllSlots(registeredPlugins), []);
   const allBackgrounds = useMemo(() => resolveAllBackgrounds(registeredPlugins), []);
   const slotMap = useMemo(() => new Map(allSlots.map((s) => [s.slotId, s])), [allSlots]);
+  const inApp = useMemo(() => isRunningInApp(), []);
 
   const [layout, setLayout] = useState<LayoutConfig>(() => loadLayout(allSlots, allBackgrounds));
   const [transientCenter, setTransientCenter] = useState<string | null>(null);
@@ -284,9 +294,11 @@ export const App: React.FC = () => {
             >
               EDIT
             </button>
-            <button type="button" className="sc-rail-tool" onClick={toggleFullscreen}>
-              FULL
-            </button>
+            {!inApp && (
+              <button type="button" className="sc-rail-tool" onClick={toggleFullscreen}>
+                FULL
+              </button>
+            )}
           </div>
         </nav>
 
@@ -443,6 +455,14 @@ export const App: React.FC = () => {
         allBackgrounds={allBackgrounds}
         layout={layout}
         keepAwakeStatus={keepAwakeStatus}
+        states={states}
+        pcConnected={pcConnected}
+        hubConnected={hubConnected}
+        onInvoke={invokeAction}
+        onNavigate={(target) => {
+          navigateToSlot(target);
+          setDrawerOpen(false);
+        }}
         onChange={updateLayout}
         onReset={resetLayout}
       />
