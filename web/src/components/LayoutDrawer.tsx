@@ -456,13 +456,15 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
           {renderSortableSection('Right Rail (Quick Actions)', 'RIGHT', 'right', rightSplit)}
 
           {/* BOTTOM BAR */}
-          <section className="sc-drawer-sec">
+          <section className="sc-drawer-sec" role="radiogroup" aria-label="Bottom Dock">
             <div className="sc-drawer-sec-title">
               <span>Bottom Dock</span>
               <span className="sc-drawer-sec-code">BOTTOM</span>
             </div>
             <button
               type="button"
+              role="radio"
+              aria-checked={layout.bottom === ''}
               className={`sc-drawer-row ${layout.bottom === '' ? 'is-on' : ''}`}
               onClick={() => onChange({ ...layout, bottom: '' })}
             >
@@ -477,6 +479,8 @@ export const LayoutDrawer: React.FC<LayoutDrawerProps> = ({
                 <button
                   key={s.slotId}
                   type="button"
+                  role="radio"
+                  aria-checked={on}
                   className={`sc-drawer-row ${on ? 'is-on' : ''}`}
                   onClick={() => onChange({ ...layout, bottom: s.slotId })}
                 >

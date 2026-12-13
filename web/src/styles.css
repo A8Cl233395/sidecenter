@@ -15,6 +15,8 @@
   --sunken: #141414;
   --press: #37373d;
   --danger-surface: #24191b;
+  --scrim-drawer: rgba(0, 0, 0, 0.5);
+  --scrim-modal: rgba(0, 0, 0, 0.6);
 
   /* —— Lines —— */
   --line: #2b2b2b;          /* dividers on bg/panel only */
@@ -54,10 +56,13 @@
   --fs-body: 14px;   --lh-body: 20px;
   --fs-title: 16px;  --lh-title: 22px;
   --fs-h: 20px;      --lh-h: 26px;
+  --fs-notify-title: clamp(18px, 3vw, 24px);
+  --fs-notify-body: clamp(14px, 2.2vw, 17px);
   --fs-num-m: clamp(28px, 4vw, 40px);
   --fs-num-l: clamp(44px, 8vw, 96px);
   --fs-display: clamp(56px, 14vw, 132px);
   --ls-cap: 0.06em;
+  --ls-num: -0.02em;
 
   /* —— Space & size —— */
   --sp-1: 4px;
@@ -404,7 +409,6 @@ button {
   justify-content: center;
   border: 1px solid transparent;
   cursor: pointer;
-  transition: transform var(--dur-press) linear;
 }
 
 .ui-btn {
@@ -459,7 +463,6 @@ button {
 .ui-btn:active:not(:disabled),
 .ui-iconbtn:active:not(:disabled) {
   background: var(--press);
-  transform: translateY(1px);
 }
 
 .ui-btn.is-primary:active:not(:disabled) {
@@ -520,6 +523,7 @@ button {
   height: 24px;
   background: var(--sunken);
   border: 1px solid var(--line-strong);
+  /* design-lint-ignore-next-line: toggle track color switch */
   transition: background var(--dur-state) linear, border-color var(--dur-state) linear;
 }
 
@@ -601,7 +605,6 @@ button {
   flex-direction: column;
   justify-content: space-between;
   overflow: hidden;
-  transition: transform var(--dur-press) linear;
 }
 
 .ui-tile.is-emph {
@@ -611,7 +614,6 @@ button {
 
 .ui-tile:active {
   background: var(--press);
-  transform: translateY(1px);
 }
 
 .ui-tile-head {
@@ -720,7 +722,8 @@ button {
     'bottom bottom right';
   background: var(--bg);
   overflow: hidden;
-  transition: transform 300ms var(--ease-slide), grid-template-rows var(--dur-view) var(--ease-slide);
+  /* design-lint-ignore-next-line: grid-template-rows animates bottom dock collapse */
+  transition: transform var(--dur-view) var(--ease-slide), grid-template-rows var(--dur-view) var(--ease-slide);
 }
 
 .sc-deck.is-burnin-guard {
@@ -775,20 +778,6 @@ button {
   }
   .sc-deck.no-right.is-bottom-collapsed {
     grid-template-rows: minmax(0, 1fr) 0px;
-  }
-  .sc-right-rail {
-    flex-direction: row !important;
-    border-left: none !important;
-    border-top: 1px solid var(--line);
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-  .sc-right-slot {
-    width: 140px !important;
-    height: 100% !important;
-    flex-shrink: 0;
-    border-bottom: none !important;
-    border-right: 1px solid var(--line);
   }
 }
 
@@ -1064,6 +1053,23 @@ button {
   display: flex;
 }
 
+@media (max-width: 640px) and (orientation: portrait) {
+  .sc-right-rail {
+    flex-direction: row;
+    border-left: none;
+    border-top: 1px solid var(--line);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .sc-right-slot {
+    width: 140px;
+    height: 100%;
+    flex-shrink: 0;
+    border-bottom: none;
+    border-right: 1px solid var(--line);
+  }
+}
+
 /* —— Bottom dock —— */
 .sc-bottom-bar {
   grid-area: bottom;
@@ -1097,7 +1103,7 @@ button {
   position: fixed;
   inset: 0;
   z-index: var(--z-drawer-backdrop);
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--scrim-drawer);
 }
 
 .sc-drawer {
@@ -1380,7 +1386,7 @@ button.sc-drawer-row:active {
   position: fixed;
   inset: 0;
   z-index: var(--z-modal-backdrop);
-  background: rgba(0, 0, 0, 0.6);
+  background: var(--scrim-modal);
 }
 
 .sc-notify-stack {
@@ -1420,7 +1426,6 @@ button.sc-drawer-row:active {
 
 .sc-notify-card.is-clickable:active {
   background: var(--press);
-  transform: translateY(1px);
 }
 
 .sc-notify-card.is-exiting {
@@ -1468,7 +1473,7 @@ button.sc-drawer-row:active {
 
 .sc-notify-title {
   padding: 14px 18px 0;
-  font-size: clamp(18px, 3vw, 24px);
+  font-size: var(--fs-notify-title);
   line-height: 1.3;
   font-weight: 700;
   color: var(--text-strong);
@@ -1480,7 +1485,7 @@ button.sc-drawer-row:active {
 
 .sc-notify-body {
   padding: var(--sp-2) 18px var(--sp-4);
-  font-size: clamp(14px, 2.2vw, 17px);
+  font-size: var(--fs-notify-body);
   line-height: 1.45;
   color: var(--text);
   white-space: pre-wrap;

@@ -27,7 +27,7 @@
 .sc-clock-hm {
   font-size: var(--fs-display);
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: var(--ls-num);
   color: var(--text-strong);
 }
 

@@ -42,6 +42,8 @@ if (-not $SkipWeb) {
             bun install
             if ($LASTEXITCODE -ne 0) { throw "bun install failed" }
         }
+        bun run lint:ts
+        if ($LASTEXITCODE -ne 0) { throw "TypeScript check failed" }
         bun run lint:design
         if ($LASTEXITCODE -ne 0) { throw "design lint failed" }
         bun run build

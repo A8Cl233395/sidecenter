@@ -150,7 +150,6 @@
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: transform var(--dur-press) linear;
 }
 
 .sc-oopz-ctrl.is-muted {
@@ -161,7 +160,6 @@
 
 .sc-oopz-ctrl:active:not(:disabled) {
   background: var(--press);
-  transform: translateY(1px);
 }
 
 .sc-oopz-ctrl:disabled {
@@ -269,7 +267,6 @@
   justify-content: center;
   gap: var(--sp-1);
   cursor: pointer;
-  transition: transform var(--dur-press) linear;
 }
 
 .sc-right-oopz-btn:last-child {
@@ -284,7 +281,6 @@
 
 .sc-right-oopz-btn:active:not(:disabled) {
   background: var(--press);
-  transform: translateY(1px);
 }
 
 .sc-right-oopz-btn:disabled {

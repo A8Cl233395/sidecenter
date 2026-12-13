@@ -74,7 +74,7 @@
 }
 
 .qta-group {
-  padding: 8px var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
   border-bottom: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -88,7 +88,7 @@
 .qta-primary {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 
 .qta-row-top {
@@ -129,7 +129,7 @@
   letter-spacing: var(--ls-cap);
   text-transform: uppercase;
   color: var(--text-muted);
-  padding: 0 4px;
+  padding: 0 var(--sp-1);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   flex-shrink: 0;
@@ -157,7 +157,7 @@
 }
 
 .qta-sublist {
-  margin-left: 4px;
+  margin-left: var(--sp-1);
   padding: 2px 0 0 10px;
   border-left: 2px solid var(--line-strong);
   display: flex;

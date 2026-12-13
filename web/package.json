@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "lint:design": "bun scripts/check-design.ts"
+    "lint:design": "bun scripts/check-design.ts",
+    "lint:ts": "tsc --noEmit"
   },
   "dependencies": {
     "react": "^19.0.0",

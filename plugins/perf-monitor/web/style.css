@@ -82,7 +82,6 @@
   gap: var(--sp-2);
   min-height: 0;
   overflow: hidden;
-  transition: transform var(--dur-press) linear;
 }
 
 .sc-perf-cell:hover {
@@ -91,7 +90,6 @@
 
 .sc-perf-cell:active {
   background: var(--press);
-  transform: translateY(1px);
 }
 
 .sc-perf-cell-head {
@@ -141,7 +139,7 @@
   font-weight: 700;
   color: var(--text-strong);
   line-height: 1;
-  letter-spacing: -0.02em;
+  letter-spacing: var(--ls-num);
 }
 
 .sc-grid-pane .sc-perf-big {
@@ -217,7 +215,7 @@
 
 .sc-perf-dhead-left .ui-iconbtn {
   width: var(--hit);
-  height: var(--ctl-h-sm);
+  height: var(--hit);
   background: var(--raised);
   border-color: var(--line-strong);
 }
@@ -297,7 +295,7 @@
 
 .sc-proc-cols {
   padding: 0 var(--sp-3);
-  min-height: 32px;
+  min-height: var(--hit);
   background: var(--sunken);
   border: 1px solid var(--line);
   border-bottom: none;
@@ -315,7 +313,7 @@
 }
 
 .sc-proc-col-btn {
-  height: 32px;
+  height: var(--hit);
   padding: 0;
   border: none;
   background: transparent;
@@ -326,6 +324,10 @@
   letter-spacing: var(--ls-cap);
   text-align: right;
   cursor: pointer;
+}
+
+.sc-proc-col-btn:active {
+  background: var(--press);
 }
 
 .sc-proc-col-btn.is-on.is-cpu { color: var(--data-cpu); font-weight: 700; }
@@ -362,12 +364,10 @@
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: transform var(--dur-press) linear;
 }
 
 .sc-proc-row:active {
   background: var(--press);
-  transform: translateY(1px);
 }
 
 .sc-proc-name-col {
@@ -726,12 +726,10 @@
   font-size: var(--fs-cap);
   line-height: var(--lh-cap);
   font-variant-numeric: tabular-nums;
-  transition: transform var(--dur-press) linear;
 }
 
 .sc-right-perf:active {
   background: var(--press);
-  transform: translateY(1px);
 }
 
 .sc-rp-row {

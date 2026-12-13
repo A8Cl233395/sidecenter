@@ -10,12 +10,10 @@
   text-align: left;
   cursor: pointer;
   overflow: hidden;
-  transition: transform var(--dur-press) linear;
 }
 
 .sc-replay-tile:active:not(:disabled) {
   background: var(--press);
-  transform: translateY(1px);
 }
 
 .sc-replay-tile:disabled {
